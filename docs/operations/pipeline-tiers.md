@@ -176,6 +176,8 @@ PostgreSQL을 읽기 전용으로 검사해 미완료 임대가 있거나 상태
 7개 이미지 역할의 로컬 image ID와 원본 named volume 5개(PG·Redis 포함)를 조회해 private baseline을 보존합니다.
 종료된 migrate·minio-init도 정확히 한 개씩 존재하고 성공 종료했어야 하며, api·worker·migrate 이미지가 서로 다르면 거부합니다.
 실제 시크릿 bind는 이전 checkpoint 경로와 일치해야 합니다. 최초 설치나 누락된 init을 태그에서 추정하지 않습니다.
+containerd 이미지 저장소에서는 같은 태그로 다시 빌드하면 컨테이너가 실행 중이어도 태그가 없는 이전 이미지가 사라집니다.
+그래서 빌드 전에 이전 서버·웹 이미지에 `:rollback` 태그를 붙입니다. 이 태그는 다음 배포 때 옮겨 가므로 따로 지우지 않습니다.
 복구는 baseline image ID 및 원본 volume name을 Compose override로 고정하고 `--no-build --pull never`로 실행합니다.
 secrets-init 도구 이미지만 정본 Compose 계약에 따라 기존 PostgreSQL 역할 image ID를 재사용합니다.
 이미지·볼륨이 사라지거나 소유 메타데이터가 다르면 복구를 중단합니다. 대상 Compose의 PG·Redis·MinIO·Caddy volume 연결이 원본과 다르면 기동 전에 거부합니다.

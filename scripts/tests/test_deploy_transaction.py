@@ -130,8 +130,19 @@ if args[:2] == ['container', 'inspect']:
        'Mounts':mounts}]))
 if args[:2] == ['image','inspect'] and args[-1] == 'h1:fixture':
     result(code=1 if state.get('h1_missing') else 0)
+# The containerd image store drops an untagged image on rebuild even while a container runs it.
+tags = state.setdefault('image_tags', {'swiftregistry-server:prod': 'sha256:'+format(1,'064x'),
+                                       'swiftregistry-web:prod': 'sha256:'+format(2,'064x')})
+if args[:1] == ['tag']:
+    if args[1] not in tags.values(): result(code=1)
+    tags[args[2]] = args[1]
+    result()
+if '--build' in args or 'build' in args:
+    tags['swiftregistry-server:prod'] = 'sha256:'+format(8,'064x')
+    tags['swiftregistry-web:prod'] = 'sha256:'+format(9,'064x')
 if args[:2] == ['image','inspect']:
     if state.get('baseline_missing_image'): result(code=1)
+    if args[-1] in ('sha256:'+format(1,'064x'), 'sha256:'+format(2,'064x')) and args[-1] not in tags.values(): result(code=1)
     result(json.dumps([{'Id':args[-1]}]))
 if args[:2] == ['volume','inspect']:
     role=args[-1].removeprefix('swiftregistry-prod_')

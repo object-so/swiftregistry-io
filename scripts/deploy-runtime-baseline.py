@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Docker baseline; called only while the deploy transaction owns its lock."""
+"""Docker rollback baseline; called only while the deploy transaction owns its lock."""
 import argparse
 import hashlib
 import json
@@ -239,6 +239,9 @@ def main():
         need(lock['Id'] == a.lock and lock['State']['Running'] is True)
         need(docker('info', '--format', '{{.ID}}') == a.engine)
         if a.operation == 'capture':
+            # Rebuilding :prod deletes the running image from the containerd store unless another tag holds it.
+            for role in ('server', 'web'):
+                docker('tag', record['images'][role], 'swiftregistry-' + role + ':rollback')
             made = []
             try:
                 for path, data in ((base, encoded(record)), (patch, override(record))):
