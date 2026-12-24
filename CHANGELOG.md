@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+## [0.19.8] - 2026-12-25
+
+### Fixed
+
+- 배포 중 터미널 연결이 끊겨도 롤백을 끝까지 실행하고, 실행 중이던 서버·웹 이미지를 `:rollback` 태그로 보존합니다.
+- 공인 주소 조회가 실패하거나 올바른 IPv4 주소가 아니면 DNS 레코드를 갱신하지 않습니다.
+
 ### Dependencies
 
 - 릴리스 워크플로의 softprops/action-gh-release를 3.1.0으로 갱신했습니다(#638). MCP 빌드에 TypeScript 7.1.2를, 웹 시험에 jsdom 31.3.0을 사용합니다(#642, #645).
@@ -859,7 +866,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.7...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.8...HEAD
+[0.19.8]: https://github.com/object-so/swiftregistry-io/compare/v0.19.7...v0.19.8
 [0.19.7]: https://github.com/object-so/swiftregistry-io/compare/v0.19.6...v0.19.7
 [0.19.6]: https://github.com/object-so/swiftregistry-io/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/object-so/swiftregistry-io/compare/v0.19.4...v0.19.5
