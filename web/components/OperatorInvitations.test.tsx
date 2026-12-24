@@ -73,6 +73,23 @@ describe("operator invitation actions", () => {
     ]);
   });
 
+  it.each([
+    ["failed", new ApiError(503, undefined), undefined],
+    ["canceled", undefined, new DOMException("Passkey prompt canceled", "NotAllowedError")],
+  ] as const)("reports a role change as %s without claiming success or resending it", async (result, response, prompt) => {
+    const role = labels.roleManagement;
+    mocks.request.mockResolvedValueOnce(options);
+    if (response) mocks.request.mockRejectedValueOnce(response);
+    if (prompt) mocks.assertion.mockReset().mockRejectedValueOnce(prompt);
+    view(["revokeRole"]);
+    await userEvent.type(screen.getByRole("textbox", { name: role.operatorID }), invitationID);
+    await userEvent.type(screen.getByRole("textbox", { name: role.reason }), "Approved rotation");
+    await userEvent.click(screen.getByRole("button", { name: role.revoke }));
+    expect((await screen.findByRole("alert")).textContent).toBe(role[result]);
+    expect(screen.queryByText(role.updated)).not.toBeInTheDocument();
+    expect(mocks.request).toHaveBeenCalledTimes(response ? 2 : 1);
+  });
+
   it("binds both writes to the displayed operator and reauthenticates cancellation separately", async () => {
     mocks.request.mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID }).mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID });
     view(); await invite();

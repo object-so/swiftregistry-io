@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { components } from "../lib/api/management";
 import type { Dictionary } from "../lib/i18n";
 
@@ -41,19 +41,29 @@ const consoleMenus = (t: Dictionary["operatorAuth"]) => [
   t.overview, t.audit.title, t.payment.title, t.releaseQuarantine.title, t.policy,
 ];
 
+const attemptID = "00000000-0000-4000-8000-0000000000a1";
+const operationID = "00000000-0000-4000-8000-0000000000b1";
+const releaseID = "00000000-0000-4000-8000-0000000000c1";
+const roleTarget = { id: "00000000-0000-4000-8000-0000000000d1", email: "target@example.invalid" };
+const release = { scope: "fixture", name: "fixture-kit", version: "1.0.0" };
+
 async function mockOperator(page: Page, {
   role = "support",
   signedIn = false,
   loginStatus = 200,
+  actionStatuses = [],
 }: {
   role?: "support" | "superadmin";
   signedIn?: boolean;
   loginStatus?: 200 | 401;
+  actionStatuses?: number[];
 } = {}) {
+  const submittedActions: string[] = [];
   const me: components["schemas"]["OperatorMe"] = {
     account: { ...account, roles: [role] },
-    allowedActions: role === "superadmin" ? ["invite", "cancelPayment", "quarantineRelease", "restoreRelease"] : [],
-    roleTargets: [],
+    allowedActions: role === "superadmin" ? ["invite", "cancelInvitation", "grantRole", "revokeRole", "exportAudit",
+      "cancelPayment", "closePaymentCancellation", "quarantineRelease", "restoreRelease"] : [],
+    roleTargets: role === "superadmin" ? [roleTarget] : [],
   };
 
   await page.route(`${origin}/api/operator/**`, async route => {
@@ -85,6 +95,24 @@ async function mockOperator(page: Page, {
           credential: { type: "public-key", response: { attestationObject: expect.any(String) } },
         });
         return route.fulfill({ status: 204 });
+      case "GET audit":
+        return route.fulfill({ json: [{ id: operationID, actorID: account.id, subjectID: roleTarget.id,
+          action: "operator.role.support.granted", outcome: "success", createdAt: "2026-12-25T00:00:00Z",
+        }] satisfies components["schemas"]["OperatorAuditItem"][] });
+      case "POST payment":
+        return route.fulfill({ json: { attemptID, organizationID: account.id, paymentStatus: "paid",
+          balanceWon: 9900, cancellationEnabled: false, pendingOperationID: operationID } });
+      case "POST release":
+        return route.fulfill({ json: { ...release, releaseID, quarantined: false } });
+      case "POST action/options":
+        return route.fulfill({ json: authentication });
+      case "POST action": {
+        const { action } = request.postDataJSON();
+        submittedActions.push(action.kind);
+        const status = actionStatuses.shift();
+        if (status === undefined) throw new Error(`Unexpected operator action: ${action.kind}`);
+        return route.fulfill({ status, json: status === 200 ? { releaseID, quarantined: true } : { status } });
+      }
       case "POST logout":
         expect(await request.headerValue("x-operator-account-id")).toBe(account.id);
         signedIn = false;
@@ -94,7 +122,7 @@ async function mockOperator(page: Page, {
     }
   });
 
-  return { expire: () => { signedIn = false; } };
+  return { expire: () => { signedIn = false; }, submittedActions };
 }
 
 async function withAuthenticator(page: Page, run: () => Promise<void>) {
@@ -134,6 +162,35 @@ async function seedPasskey(page: Page) {
 async function expectNoHorizontalOverflow(page: Page) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+}
+
+async function expectScreen(page: Page, heading: Locator) {
+  await expect(heading).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  expect.soft(await page.evaluate(() => {
+    const problems: string[] = [];
+    const describe = (node: Element) => `${node.tagName} "${node.getAttribute("aria-label") ?? node.textContent}"`;
+    for (const node of document.querySelectorAll("header a, header button, main a, main button, main input")) {
+      if (!node.checkVisibility()) continue;
+      const box = node.getBoundingClientRect();
+      // Select truncates its value in an inner span; inputs scroll their own text.
+      const text = node.getAttribute("role") === "combobox" ? node.querySelector(".truncate")! : node;
+      const cut = node.tagName !== "INPUT" && text.clientWidth > 0 && text.scrollWidth > text.clientWidth + 1;
+      let hidden = box.left < 0 || box.right > innerWidth;
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        const edge = parent.getBoundingClientRect();
+        if (/hidden|clip/.test(getComputedStyle(parent).overflow) && (box.left < edge.left || box.right > edge.right + 1
+          || box.top < edge.top || box.bottom > edge.bottom + 1)) hidden = true;
+      }
+      if (cut || hidden) problems.push(`clipped ${describe(node)}`);
+    }
+    // React renders a missing message key as an empty element.
+    for (const node of document.querySelectorAll("main :is(h1, h2, legend, label, p, dt, dd, th, a, button)")) {
+      if (node.checkVisibility() && !node.textContent?.trim()) problems.push(`empty ${node.outerHTML.slice(0, 120)}`);
+    }
+    if (/undefined|\[object Object\]|operatorAuth\./.test(document.body.innerText)) problems.push("unresolved message");
+    return problems;
+  })).toEqual([]);
 }
 
 for (const path of ["operator-login", "operator-invitation", "operator-recovery", "operator"]) {
@@ -263,3 +320,113 @@ test("logout ends the operator session and returns to sign-in", async ({ page })
   await page.goto(`${origin}/en/operator`);
   await expect(page).toHaveURL(`${origin}/en/operator-login`);
 });
+
+test("operator messages have the same non-empty keys in every language", () => {
+  const keys = (value: object, path = ""): string[] => Object.entries(value).flatMap(([key, child]) =>
+    typeof child === "object" ? keys(child, `${path}${key}.`) : child.trim() ? [path + key] : []).sort();
+  expect(keys(en)).toEqual(keys(ko));
+  expect(keys(ja)).toEqual(keys(ko));
+});
+
+for (const locale of ["ko", "en", "ja"] as const) for (const theme of ["dark", "light"]) for (const [width, height] of [[390, 844], [1280, 900]]) {
+  test(`mock operator screens ${locale} ${theme} ${width}x${height}`, async ({ page }) => {
+    const t = { ko, en, ja }[locale];
+    const mobile = width === 390;
+    const heading = (name: string) => page.getByRole("heading", { name, exact: true });
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(value => localStorage.setItem("theme", value), theme);
+    const { submittedActions } = await mockOperator(page, { role: "superadmin", actionStatuses: [404, 409, 200, 503] });
+
+    async function openMenu(name: string) {
+      if (!mobile) return page.getByRole("navigation", { name: t.eyebrow }).getByRole("link", { name, exact: true }).click();
+      await page.getByRole("combobox", { name: t.eyebrow }).click();
+      await expect(page.getByRole("listbox").getByRole("option")).toHaveText(consoleMenus(t));
+      await page.getByRole("option", { name, exact: true }).click();
+    }
+
+    await withAuthenticator(page, async () => {
+      await page.goto(`${origin}/${locale}/operator-recovery`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expectScreen(page, heading(t.recoveryTitle));
+
+      await page.goto(`${origin}/${locale}/operator-invitation#token=${invitationToken}`);
+      await page.getByRole("button", { name: t.enrollment.verify }).click();
+      await expect(page.getByRole("textbox", { name: t.enrollment.name })).toBeVisible();
+      await expectScreen(page, heading(t.enrollment.title));
+
+      await page.goto(`${origin}/${locale}/operator-login`);
+      await expectScreen(page, heading(t.title));
+      await seedPasskey(page);
+      await page.getByRole("button", { name: t.submit, exact: true }).click();
+      await expect(page.getByText(account.email)).toBeVisible();
+      if (!mobile) await expect(page.getByRole("navigation", { name: t.eyebrow }).getByRole("link")).toHaveText(consoleMenus(t));
+      await expectScreen(page, heading(t.identityTitle));
+
+      await openMenu(t.audit.title);
+      await expect(page.getByRole("cell", { name: roleTarget.id })).toBeAttached();
+      await expect(page.getByRole("button", { name: t.audit.download, exact: true })).toBeVisible();
+      await expectScreen(page, heading(t.audit.title));
+
+      await openMenu(t.payment.title);
+      const payment = page.locator("#operator-payment");
+      await payment.getByLabel(t.payment.attempt).fill(attemptID);
+      await payment.getByRole("button", { name: t.payment.lookup, exact: true }).click();
+      await payment.getByLabel(t.payment.closeReason).fill("Fixture review");
+      for (const result of [t.payment.notFound, t.payment.conflict]) {
+        await payment.getByRole("button", { name: t.payment.close, exact: true }).click();
+        await expect(payment.getByRole("alert")).toHaveText(result);
+        await expect(payment.getByText(operationID)).toBeVisible();
+        await expectScreen(page, heading(t.payment.title));
+      }
+
+      await openMenu(t.releaseQuarantine.title);
+      const quarantine = page.locator("#operator-quarantine");
+      for (const field of ["scope", "name", "version"] as const) {
+        await quarantine.getByLabel(t.releaseQuarantine[field], { exact: true }).fill(release[field]);
+      }
+      await quarantine.getByRole("button", { name: t.releaseQuarantine.lookup, exact: true }).click();
+      await quarantine.getByLabel(t.releaseQuarantine.reason).fill("Fixture review");
+      await quarantine.getByRole("button", { name: t.releaseQuarantine.quarantine, exact: true }).click();
+      await expect(quarantine.getByRole("status")).toHaveText(t.releaseQuarantine.saved);
+      await expectScreen(page, heading(t.releaseQuarantine.title));
+
+      await openMenu(t.policy);
+      const roles = page.getByRole("group", { name: t.roleManagement.title });
+      const role = roles.getByRole("combobox", { name: t.roleManagement.role, exact: true });
+      await roles.getByRole("textbox", { name: t.roleManagement.operatorID }).fill(roleTarget.id);
+      await page.keyboard.press("Tab");
+      await expect(role).toBeFocused();
+      expect.soft(await role.evaluate(node => getComputedStyle(node).outlineStyle)).not.toBe("none");
+      await page.keyboard.press("Enter");
+      const list = page.getByRole("listbox", { name: t.roleManagement.role });
+      await expect(mobile ? list : role).toBeFocused();
+      const surface = page.locator(".sr-select-popup, .sr-select-sheet");
+      expect.soft(await surface.evaluate(node => {
+        const { animationName, transitionDuration } = getComputedStyle(node);
+        return { animationName, transitionDuration };
+      })).toEqual({ animationName: "none", transitionDuration: "0s" });
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(role).toBeFocused();
+      await expect(role).toHaveText(t.roles.operator);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+      await expect(role).toBeFocused();
+      await expect(role).toHaveText(t.roles.operator);
+      await page.keyboard.press("Tab");
+      await expect(roles.getByRole("textbox", { name: t.roleManagement.reason })).toBeFocused();
+      await page.keyboard.type("Fixture review");
+      await roles.getByRole("button", { name: t.roleManagement.grant, exact: true }).click();
+      await expect(roles.getByRole("alert")).toHaveText(t.roleManagement.failed);
+      await expect(roles.getByText(t.roleManagement.updated)).toHaveCount(0);
+      await expectScreen(page, heading(t.policy));
+    });
+    // Each click submits once; a rejected or unknown result is never resent.
+    expect(submittedActions).toEqual(["closePaymentCancellation", "closePaymentCancellation", "quarantineRelease", "grantRole"]);
+  });
+}

@@ -25,6 +25,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
   const reason = reasonInput ?? "";
   const [targetRole, setTargetRole] = useState<Role>("support");
   const [roleUpdated, setRoleUpdated] = useState(false);
+  const [changingRole, setChangingRole] = useState(false);
   const [pending, setPending] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [notice, setNotice] = useState<"notFound" | "conflict" | "failed" | "canceled" | null>(null);
@@ -57,6 +58,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
     const controller = new AbortController(); active.current = controller;
     const context = { signal: controller.signal, expectedOperatorID: operatorID };
     submitted.current = false; setCommitting(false); setPending(true); onBusyChange(true); setNotice(null); setRoleUpdated(false);
+    setChangingRole(action.kind === "grantRole" || action.kind === "revokeRole");
     try {
       const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
         locale, "/api/operator/auth/action/options", "POST", action, context);
@@ -99,7 +101,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
 
   return <section aria-labelledby="operator-invitations-title" aria-busy={pending} className="flex flex-col gap-5 border-t border-line pt-6">
     <div className="flex flex-col gap-2"><h2 id="operator-invitations-title" className="text-lg font-bold text-ink">{copy.title}</h2><p className="text-[13px] leading-relaxed text-ink-2">{copy.body}</p></div>
-    {notice && <p role="alert" className="rounded-[10px] border border-line p-4 text-[13px] leading-relaxed text-ink-2">{copy[notice]}</p>}
+    {notice && !changingRole && <p role="alert" className="rounded-[10px] border border-line p-4 text-[13px] leading-relaxed text-ink-2">{copy[notice]}</p>}
     <form onSubmit={event => { event.preventDefault(); void execute({ kind: "invite", email: email.trim().toLowerCase(), role }); }}>
       <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4">
         <label htmlFor="operator-invite-email" className="flex flex-col gap-2 text-[13px] font-semibold text-ink">{copy.email}
@@ -133,6 +135,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
         {canRevoke && <Button variant="secondary" disabled={pending || !canSubmitRole} onClick={() => changeRole("revokeRole")}>{roleCopy.revoke}</Button>}
       </div>
       {roleUpdated && <p role="status" className="text-sm text-ink-2">{roleCopy.updated}</p>}
+      {notice && changingRole && <p role="alert" className="text-sm text-ink-2">{roleCopy[notice]}</p>}
     </fieldset>}
     {pending && !committing && <Button variant="secondary" className="min-h-12 self-start" onClick={cancel}>{labels.cancel}</Button>}
     {receipts.length > 0 && <div className="flex flex-col gap-3">
