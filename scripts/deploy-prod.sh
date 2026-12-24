@@ -535,8 +535,9 @@ EOF
 	_deploy_checkpoint_id=""
 	_deploy_stack_started=false
 	trap 'deploy_finish "$?"' EXIT
-	trap 'exit 130' INT
-	trap 'exit 143' TERM HUP PIPE
+	# SSH loss can deliver HUP twice; a second exit inside the EXIT trap would abandon the rollback.
+	trap "trap '' INT HUP PIPE; trap : TERM; exit 130" INT
+	trap "trap '' INT HUP PIPE; trap : TERM; exit 143" TERM HUP PIPE
 	_runtime_capture_attempted=true
 	_runtime_sha="$(run_runtime_baseline capture)" || die "실제 이전 이미지·볼륨 baseline을 확인할 수 없다"
 	git -C "$REPO_ROOT" checkout --detach "$_deploy_commit" || die "배포 대상 체크아웃 실패"

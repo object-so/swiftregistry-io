@@ -8,6 +8,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import signal
@@ -1068,6 +1069,19 @@ runpy.run_path(script,run_name='__main__')
         self.assertFalse(list(secrets.glob(".rollback-baseline-*")))
         self.assertFalse(list(secrets.glob(".deployment.*")))
         self.assertFalse(state["lock"])
+
+    def test_second_signal_before_rollback_starts_does_not_abandon_it(self):
+        handlers = re.findall(r"^\ttrap (?:'exit |\").*(?:INT|PIPE)$", (Path(__file__).parents[1] / "deploy-prod.sh").read_text(), re.M)
+        self.assertEqual(len(handlers), 2)
+        for first in ("HUP", "TERM", "INT", "PIPE"):
+            for second in ("HUP", "TERM", "INT", "PIPE"):
+                with self.subTest(first=first, second=second):
+                    script = "\n".join([
+                        "deploy_finish() { kill -%s $$; echo rollback; }" % second,
+                        "trap 'deploy_finish \"$?\"' EXIT", *handlers, "kill -%s $$" % first, "echo survived"])
+                    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.stdout, "rollback\n")
+                    self.assertEqual(result.returncode, 130 if first == "INT" else 143)
 
     def test_sighup_before_checkpoint_commit_rolls_back_and_cleans_up(self):
         for repeated in (False, True):
