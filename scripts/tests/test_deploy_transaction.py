@@ -39,6 +39,10 @@ if tool == "mv":
         code = 1
     if checkpoint and code == 0 and state.get("checkpoint_signal") == "after":
         save(); os.kill(os.getppid(), signal.SIGTERM)
+    if code == 0 and args[-1].endswith("/.deployed") and state["head"] == state["target"]:
+        if state.get("hup_after_deployed"):
+            save()
+            os.kill(os.getppid(), signal.SIGHUP)
     result(code=code)
 if tool == "git":
     if "grep" in args:
@@ -1016,6 +1020,23 @@ runpy.run_path(script,run_name='__main__')
                 self.assertEqual(state["running"], recorded)
                 self.assertEqual(recorded, fixture[8] if position == "after" else "b" * 40)
                 self.assertFalse(state["lock"])
+
+    def test_sighup_before_checkpoint_commit_rolls_back_and_cleans_up(self):
+        with self.fixture(hup_after_deployed=True) as fixture:
+            *_, secrets, state_file, old_record, target = fixture
+            process = self.run_deploy(fixture)
+            self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+            state = json.loads(state_file.read_text())
+            previous = old_record.splitlines()[0]
+            self.assertEqual(state["up_commits"], [target, previous])
+            self.assertEqual(state["head"], previous)
+            self.assertEqual(state["running"], previous)
+            self.assertEqual((secrets / ".deployment").read_text(), old_record)
+            self.assertEqual((secrets / ".deployed").read_text().splitlines(), state["old_files"])
+            self.assertIn("이전 배포 복구 스모크 통과", process.stdout)
+            self.assertFalse(list(secrets.glob(".rollback-baseline-*")))
+            self.assertFalse(list(secrets.glob(".deployment.*")))
+            self.assertFalse(state["lock"])
 
     def test_rollback_stops_after_its_lock_is_replaced(self):
         for when in ["replace_on_rollback_checkout", "replace_on_rollback_up"]:
