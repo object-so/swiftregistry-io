@@ -12,7 +12,7 @@ Swift Registry는 소프트웨어 공급망(supply-chain) 제품이므로, 높�
 
 ## Security posture (engineering invariants)
 
-다음 항목들은 코드로 강제되며, 모든 PR에서 검토됩니다.
+다음 항목들은 코드로 강제합니다.
 
 - **Secrets**: 절대 로깅하지 않습니다. API 토큰은 저장 시 해시 처리(pepper 적용)하며, 생성 시 한 번만 노출됩니다. 운영 환경에서는 TLS가 필수이고, 쿠키 세션에는 secure 쿠키 + CSRF 보호를 적용하며, CORS는 제한합니다.
 - **Artifacts**: 릴리스가 publish되면 불변(immutable)이 됩니다. 비공개 아티팩트는 단기 유효 서명 URL(short-lived signed URL)로 제공하며(운영 환경에서는 API를 통해 스트리밍하지 않습니다), 버킷은 공개 쓰기가 차단됩니다.

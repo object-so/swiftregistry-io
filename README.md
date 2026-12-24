@@ -98,7 +98,7 @@ flowchart TB
 | `server/` | Swift 6, Vapor, Fluent/SQLKit, PostgreSQL | `RegistryCore` · `RegistryAPI` · `RegistryWorker` · `RegistryCLI` (`swiftregistry`) |
 | `mcp/` | TypeScript | Swift Registry 도구를 AI 에이전트에 노출하는 MCP 서버 |
 | `agent-skills/` | Markdown | 6개 에이전트 스킬 팩 (Xcode setup, migration, JFrog, signing, CI, no-GitHub) |
-| `infra/` | Terraform, Helm, Compose | `aws/{cheap-seoul,growth,enterprise-cloud}`, Helm 차트, 엔터프라이즈 설치 |
+| `infra/` | Terraform, Helm, Compose | `aws/terraform/{cheap-seoul,growth,enterprise-cloud}`, Helm 차트, 엔터프라이즈 설치 |
 | `contracts/` | OpenAPI, JSON Schema | API + MCP 계약, 레지스트리 사양 노트 |
 | `docs/`, `scripts/` | — | 문서 소스, 개발/운영 스크립트 |
 
@@ -113,7 +113,7 @@ flowchart TB
 cp .env.example .env       # 값 채우기
 direnv allow               # .envrc로 env 로드
 make dev                   # postgres + redis + minio + mailpit + api + worker + web (준비될 때까지 대기)
-make seed                  # DB 마이그레이션 적용 (데모 org/scope/package 시드는 Phase 1)
+make seed                  # DB 마이그레이션 적용 + 데모 org/scope/package/release 시드 (멱등)
 ```
 
 이후 접속 주소: web은 `http://localhost:3000`, registry API는 `http://localhost:8080`(`/healthz`·`/readyz`),
@@ -149,7 +149,8 @@ swiftregistry mirror check --deny-public-host        # no-GitHub validation (exi
 - **API 토큰 (Bearer)** — `POST /api/tokens`로 발급하면 **평문 토큰(`swr_…`)이 응답에 1회만** 노출됩니다
   (저장은 해시만 — 분실 시 재발급). 이후 `Authorization: Bearer swr_…`로 사용하며, **동작별로 요구 스코프가
   다릅니다**: 발행(PUT publish)은 `package:publish`, 토큰 관리(`/api/tokens` 발급·조회·폐기)는 `org:admin`.
-  따라서 CI용 `package:publish` 토큰으로는 토큰을 관리할 수 없습니다(403). 또한 **발급 가능한 스코프는 발급자
+  따라서 CI용 `package:publish` 토큰으로는 토큰을 관리할 수 없습니다(403). 사용자와 연결된 토큰으로 조직 토큰을
+  발급·조회·폐기하려면 연결된 사용자가 현재 조직 owner여야 합니다. 또한 **발급 가능한 스코프는 발급자
   권한 이내**라, `org:admin`만 가진 토큰은 토큰을 관리할 수 있어도 `package:publish`를 부여하지는 못합니다 —
   `package:publish` 토큰을 발급하려면 발급자가 `org:admin`과 `package:publish`(또는 `package:admin`)를 함께
   가지거나 레거시 `admin` 토큰이어야 합니다.
@@ -186,9 +187,9 @@ Bearer 인증 요청에는 이 CSRF 쿠키·헤더가 필요하지 않습니다.
 
 ## Development workflow
 
-GitHub Flow · Conventional Commits · 머지 커밋 방식 PR · 자동 **Codex** 적대적 PR
-리뷰 · GitHub Actions CI(`ci-success` 게이트) · GitHub Releases · 이슈 기반 추적.
-자세한 내용은 [`AGENTS.md`](./AGENTS.md)에 있습니다.
+`develop`에서 분기한 feature 브랜치 · Conventional Commits · GitHub Actions CI(`ci-success` 게이트) ·
+`develop`에서 `main`으로 fast-forward 승급 · 태그 기반 GitHub Releases · 이슈 기반 추적.
+자세한 내용은 [`AGENTS.md`](./AGENTS.md)와 [`CONTRIBUTING.md`](./CONTRIBUTING.md)에 있습니다.
 
 ## License
 

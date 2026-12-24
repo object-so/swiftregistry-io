@@ -859,13 +859,24 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.6...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.7...HEAD
+[0.19.7]: https://github.com/object-so/swiftregistry-io/compare/v0.19.6...v0.19.7
 [0.19.6]: https://github.com/object-so/swiftregistry-io/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/object-so/swiftregistry-io/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/object-so/swiftregistry-io/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/object-so/swiftregistry-io/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/object-so/swiftregistry-io/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/object-so/swiftregistry-io/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/object-so/swiftregistry-io/compare/v0.18.2...v0.19.0
+[0.18.2]: https://github.com/object-so/swiftregistry-io/compare/v0.18.1...v0.18.2
+[0.18.1]: https://github.com/object-so/swiftregistry-io/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/object-so/swiftregistry-io/compare/v0.17.2...v0.18.0
+[0.17.2]: https://github.com/object-so/swiftregistry-io/compare/v0.17.1...v0.17.2
+[0.17.1]: https://github.com/object-so/swiftregistry-io/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/object-so/swiftregistry-io/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/object-so/swiftregistry-io/compare/v0.15.0...v0.16.0
+[0.14.2]: https://github.com/object-so/swiftregistry-io/compare/v0.14.1...v0.14.2
+[0.14.1]: https://github.com/object-so/swiftregistry-io/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0

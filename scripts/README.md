@@ -2,31 +2,28 @@
 
 로컬 개발, 데이터 시드, 백업/복구, 계약 생성, 릴리스 등 반복 작업을 자동화하는 스크립트 모음입니다. 대부분 루트 `Makefile`의 타깃이 이 스크립트들을 호출합니다.
 
-## 현재 상태
+## 주요 스크립트
 
-이른 단계(early phased build, pre-1.0)이며 디렉터리는 아직 비어 있습니다. 스크립트는 필요해지는 페이즈에 맞춰 추가됩니다(아래 표 참고). 스크립트가 없는 동안 대응하는 `make` 타깃은 자동으로 안내 메시지를 출력하고 건너뜁니다.
+| 스크립트 | 용도 | 실행 |
+|---|---|---|
+| `dev-up.sh`, `dev-down.sh` | 로컬 스택 기동과 중지 | `make dev`, `make dev-down` |
+| `seed.sh` | DB 마이그레이션과 데모 데이터(멱등) | `make seed` |
+| `generate-openapi.sh` | OpenAPI 명세 생성 | `make openapi` |
+| `promote-develop.sh` | `develop`을 `main`으로 fast-forward 승급 | [`AGENTS.md` 6절](../AGENTS.md#6-승급) |
+| `deploy-prod.sh`, `smoke-prod.sh`, `install-deploy-controller.py` | 프로덕션 배포, 스모크, 컨트롤러 설치 | [배포 티어 계약](../docs/operations/pipeline-tiers.md) |
+| `backup-prod.sh`, `restore-drill.sh` | S3 백업과 복원 확인 | [백업](../docs/operations/backup.md) |
+| `gc-artifacts-prod.sh` | 아티팩트 GC | [아티팩트 GC](../docs/operations/artifact-gc.md) |
+| `route53-ddns.sh` | 공인 주소가 바뀌면 DNS 갱신 | [운영 런북](../docs/operations/runbook.md) |
 
-## 계획된 스크립트
-
-| 스크립트 | 용도 | 연계 make 타깃 | 추가 시점 |
-|---|---|---|---|
-| `dev-up.sh` | 로컬 스택 기동 (postgres · redis · minio · mailpit · api · worker · web) | `make dev` | Phase 0 |
-| `dev-down.sh` | 로컬 스택 중지 | `make dev-down` | Phase 0 |
-| `seed.sh` | 데모 데이터 시드 (org · scopes · packages · releases) | `make seed` | Phase 1 |
-| `generate-openapi.sh` | 백엔드에서 OpenAPI 스펙 생성 → `contracts/openapi` | `make openapi` | Phase 2 |
-| `backup-prod.sh` | 프로덕션의 PostgreSQL 덤프와 아티팩트를 S3로 백업 (`docs/operations/backup.md`) | — | Phase 13 |
-| `restore-drill.sh` | S3 백업을 임시 컨테이너에 복원해 온전한지 확인 | — | Phase 13 |
-| `release.sh` | 릴리스 보조 (CHANGELOG → 태그/GitHub Release) | — | Phase 13 전후 |
-
-현재 루트 `Makefile`은 `dev`/`dev-down`/`seed`/`openapi`를 위 스크립트(또는 `docker-compose.yml`)가 있을 때만 실행하도록 self-guard 되어 있어, 초기 페이즈에도 저장소가 동작합니다.
+나머지는 CI와 검증용이며 용도는 각 파일의 머리말에 있습니다. 시험은 `tests/`에 있습니다.
 
 ## 실행 메모
 
 ```bash
 make help         # 사용 가능한 모든 작업 보기
-make dev          # dev-up.sh / docker-compose.yml (있으면) 기동
-make seed         # scripts/seed.sh (있으면) 실행
-make openapi      # scripts/generate-openapi.sh (있으면) 실행
+make dev          # 로컬 스택 기동
+make seed         # 데모 데이터 시드
+make openapi      # OpenAPI 명세 생성
 ```
 
 - 스크립트는 루트 `.env`(direnv로 로드)의 환경변수를 사용합니다(`DATABASE_URL`, `S3_*`, `AWS_REGION`/`AWS_PROFILE` 등).

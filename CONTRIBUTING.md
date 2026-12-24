@@ -32,20 +32,24 @@ Refs #<issue>      # or "Closes #<issue>"
 ```
 
 스코프: `registry, core, api, worker, cli, web, mcp, skills, infra, ci, docs, deps, release`.
-커밋은 작고 논리적인 단위로 유지하세요. 커밋/PR **제목이 릴리스 노트를 만들어 내므로**, 사람이
-읽는다는 점을 염두에 두고 작성하세요.
+커밋은 작고 논리적인 단위로 유지하세요. GitHub Release 노트는 커밋/PR 제목이 아니라
+[`CHANGELOG.md`](./CHANGELOG.md)의 해당 버전 절에서 만들어집니다.
 
 ## 통합과 승급
 
 1. feature 브랜치를 `develop`에 머지하고 push합니다. PR은 Dependabot과 예외 상황에만 씁니다.
 2. CI(`ci-success`)는 변경 필터가 요구한 job이 모두 success일 때만 통과합니다.
 3. 승급은 사용자에게 확인한 뒤 `scripts/promote-develop.sh --execute <SHA>`로 fast-forward합니다.
+   통과 조건은 [`AGENTS.md` 6절](./AGENTS.md#6-승급)에 있습니다.
+4. 태그와 배포는 승급한 SHA의 `main` push `ci-success`가 성공한 뒤에만 합니다. 절차는
+   [`AGENTS.md`의 Releases](./AGENTS.md#releases배포종료)와 [배포 티어 계약](./docs/operations/pipeline-tiers.md)을 따릅니다.
 
 ## 테스트
 
 손대는 모든 계층에 테스트를 추가하세요 — 단위(검증, semver, URL 정규화, 정책 결정),
 통합(레지스트리 엔드포인트, publish, auth), CLI(setup/doctor/analyze), web(렌더링 + 상호작용),
-그리고 가능한 경우 E2E까지. 테스트 없이 동작을 바꾸는 PR은 리뷰에서 반려됩니다.
+그리고 가능한 경우 E2E까지. 테스트 없이 동작을 바꾸지 마세요.
+검증 명령은 [`AGENTS.md` 4절](./AGENTS.md#4-검증)에 있습니다.
 
 ## 이슈 추적
 
