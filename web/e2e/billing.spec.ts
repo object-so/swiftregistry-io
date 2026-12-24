@@ -108,12 +108,12 @@ for (const locale of ["ko", "en", "ja"] as const) {
   }
 }
 
-for (const locale of ["ko", "en", "ja"] as const) {
+for (const { locale, theme, width, height } of screenCases) {
   for (const pending of [false, true]) {
-    test(`${locale} invoice explicit confirmation ${pending ? "pending" : "settled"}: callback privacy and read-only restoration`, async ({ page }, testInfo) => {
+    test(`${locale} invoice explicit confirmation ${theme} ${width}x${height} ${pending ? "pending" : "settled"}: callback privacy and read-only restoration`, async ({ page }, testInfo) => {
       const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).billing;
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-invoice-${locale}-${pending ? "pending" : "settled"}`, domain: "127.0.0.1", path: "/" }]);
+      await useScreen(page, { theme, width, height });
+      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-invoice-${locale}-${theme}-${width}-${pending ? "pending" : "settled"}`, domain: "127.0.0.1", path: "/" }]);
       await page.route("https://js.tosspayments.com/**", route => route.abort());
       await page.goto(`/${locale}/billing?org=${orgId}`);
       const invoiceLink = page.getByRole("link", { name: t.confirmInvoiceAction, exact: true });
@@ -134,6 +134,8 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(page.getByText(`2026-10 · ${t.invoiceRevision} 1`, { exact: true })).toBeVisible();
       await expect(page.getByText(t.confirmInvoiceNotice, { exact: true })).toBeVisible();
       await expect(page.getByText(t.invoiceUsageRecords, { exact: true })).toBeVisible();
+      await expectVariant(page, locale, theme);
+      await expectScreen(page, page.getByRole("heading", { name: t.confirmInvoiceTitle, exact: true }));
       expect(new URL(page.url()).searchParams.has("authKey")).toBe(false);
       expect(new URL(page.url()).searchParams.has("customerKey")).toBe(false);
       expect(preparations).toBe(1); expect(confirmations).toBe(0);
@@ -147,6 +149,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.goto(reviewURL);
       await expect(page.getByRole("status")).toContainText(pending ? t.confirmationUnknown : t.invoiceSettled);
       expect(preparations).toBe(1); expect(confirmations).toBe(1);
+      await expectScreen(page, page.getByRole("heading", { name: t.title, exact: true }));
       await page.screenshot({ path: testInfo.outputPath("invoice-result.png"), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.goto(`/${locale}/billing?org=${orgId}`);
