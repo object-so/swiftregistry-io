@@ -50,8 +50,8 @@ Swift Registry의 개발·운영 문서를 모아 둔 곳입니다. 이 페이�
 |---|---|
 | [`adr/`](adr/) | 의사결정 기록 |
 | [`p2-host-org/`](p2-host-org/) | 호스트 분리, 조직·Team·패키지 권한. 시작점: [호스트 계약](p2-host-org/host-contract.md), [권한 계약](p2-host-org/team-rbac-contract.md), [조합표](p2-host-org/host-auth-org-role-matrix.md) |
-| [`p3-auth/`](p3-auth/) | 운영자 인증·인가·콘솔, 계정 연결, 소셜 로그인 |
-| [`p4-validation/`](p4-validation/) | 발행 정책, 규격 원장, 검증 근거 |
+| [`p3-auth/`](p3-auth/) | 운영자 인증·인가·콘솔, 계정 연결, 소셜 로그인. 시작점: [영향표와 재인가·되돌림 기준](p3-auth/impact-and-rollback.md) |
+| [`p4-validation/`](p4-validation/) | 발행 정책, 규격 원장, 검증 근거. 시작점: [수용 원장](p4-validation/acceptance-ledger.md) |
 
 ## 작업 기록
 

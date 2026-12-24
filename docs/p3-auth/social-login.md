@@ -45,6 +45,18 @@ callback은 고정된 사용자 콘솔의 로케일 경로로만 복귀하며 �
 | CLI·MCP | 레지스트리 토큰 인증·9개 도구에는 새 로그인 수단을 섞지 않는다. 별도의 브라우저 소셜 CLI 흐름은 추가하지 않는다. |
 | 배포 | 기존 파일 기반 시크릿 공급 경로 사용, 공급자별 실제 등록 상태·callback·consent·테스트 사용자와 회수 증거 확보 |
 
+2026-12-25에 `d23ce86`의 구현을 읽어 빠져 있던 면을 채운다. 시험은 이름과 본문만 확인했고 실행하지 않았다.
+
+| 면 | 영향 | 근거와 이유 |
+|---|---|---|
+| DB migration | 있음 | `CreateSocialLogin`이 `social_identities`와 `social_login_attempts`를 만든다. |
+| 권한 | 없음 | 소셜 로그인은 조직 역할이나 토큰 scope를 만들거나 바꾸지 않는다. 새 사용자는 가입이 열려 있을 때만 생기고 조직 소속은 없다. 확인된 TOTP가 있으면 세션 대신 MFA 단계로 보낸다. SSO를 강제하는 조직에 속한 사용자는 소유자를 포함해 거부한다. |
+| 감사 | 있음 | 새 가입은 `auth.social.signup`, 실패는 `auth.social.login.failed`, 성공한 세션 발급은 `auth.login.succeeded`로 남는다. 실패 기록의 대상은 공급자 이름뿐이다. |
+| 메일 | 없음 | `SocialLoginController.swift`는 메일을 보내지 않는다. 가입 이메일은 공급자가 확인한 주소를 쓴다. |
+| 테스트 | 있음 | 서버는 `SocialLoginDBTests`, `SocialIdentityDBTests`, `SocialLoginContextTests`, `SocialLoginConfigurationTests`가, 웹은 `web/e2e/social-login.spec.ts`와 `web/e2e/social-callback-retry.spec.ts`가 다룬다. |
+| fixture | 있음 | 공급자 응답은 모두 합성 값이다. 웹 E2E는 외부 OAuth 인증을 증명하지 않는다고 파일 첫머리에 적는다. |
+| 운영 문서 | 있음 | `SOCIAL_SECRETS_DIR`을 `docker-compose.prod.yml`의 API 서비스에만 전달한다. 등록 절차는 [운영 연동 준비](#운영-연동-준비)에 있고 `docs/operations/`에는 소셜 로그인 절차가 없다. |
+
 필수 거부 사례는 state/code 재사용, 다른 브라우저·provider·origin·client 설정, 중복 query,
 nonce·서명·audience 불일치, 가입 닫힘, email 충돌·부족, SSO 강제, MFA 미완료, 감사 저장 실패다.
 각각 사용자 안내→재시도/기존 로그인→도착 경로를 격리 fixture와 브라우저에서 확인한다.

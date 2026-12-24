@@ -2,7 +2,8 @@
 
 기준 코드: `23c27ff`(v0.19.5 태그). 담당은 [#587](https://github.com/object-so/swiftregistry-io/issues/587)이고, 상위 계약은 [호스트 계약](host-contract.md)과 [Team·패키지 권한 계약](team-rbac-contract.md)이다. 운영자 역할별 동작과 콘솔 메뉴는 [운영자 역할·동작 표와 콘솔 메뉴별 API 분류](../p3-auth/operator-role-action-menu-api.md)가 다룬다. 이 문서는 2026-12-19에 소스와 이슈 코멘트를 읽어 작성했고, 같은 날 반증 관점에서 다시 검증한 결과를 2절과 3절에 반영했다.
 
-- 운영 배포는 v0.19.4이다.
+- 2026-12-25 기준 운영 배포는 v0.19.6이다. 2026-12-24에 배포했다([s18 계획](../s18-closeout/plan.md) 5단계).
+- 2026-12-25에 2.2.1절(조직 수별 조합)을 추가하고 N4와 N6을 `e7b5bbf`, `bf4736d`에 맞게 고쳤다. 이때 읽은 코드는 `d23ce86`이고 시험을 직접 실행하지 않았다.
 - **테스트는 이름과 위치만 확인했고 실행하지 않았다.** 따라서 "테스트" 열은 "이 이름의 테스트가 이 위치에 있다"는 뜻이며, 기준 커밋에서 통과한다는 뜻이 아니다. 본문을 직접 읽은 테스트는 "(본문 대조)"로 표시했다.
 - 네트워크 요청, 빌드, 운영 호스트 조회도 하지 않았다. 운영 응답에 관한 내용은 모두 이슈 코멘트를 인용한 것이다.
 - 이슈 코멘트는 `C-<id>`로 줄여 쓴다. 전체 주소는 `https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-<id>`이다.
@@ -17,17 +18,17 @@
 
 | 번호 | 수용 기준 요지 | 본문 체크 | 확인된 근거 | 남은 일 |
 |---|---|---|---|---|
-| 1 | 호스트(io, www, .net, app, console, admin, registry, artifact) × 인증 상태 × 조직 0/1/many × 사용자 역할과 서비스 운영자의 유효 조합, 비적용 이유 | 미체크 | 초기 원장은 C-6859992375에 있다. 비인증 호스트 경계 표는 C-7478345844에 있다. | 인증 수단 축과 강제 코드 위치를 연결한 표가 없었다. 이 문서의 2절이 그 표이다. |
-| 2 | 기본 경로 전수와 고위험 교차 조합의 안정 fixture, 예상 redirect/deny/serve, cookie, 캐시, 감사, 결제 결과 | 미체크 | app 24경로×3언어 72건의 307은 C-7524784340에 있다. 권한 행별 실행 근거는 C-7141608932에 있다. | 로그인 후 조직 0/1/many와 역할별 화면이 미완료라고 C-7524784340이 적고 있다. 3절의 목록이 남은 조합이다. |
+| 1 | 호스트(io, www, .net, app, console, admin, registry, artifact) × 인증 상태 × 조직 0/1/many × 사용자 역할과 서비스 운영자의 유효 조합, 비적용 이유 | 미체크 | 초기 원장은 C-6859992375에 있다. 비인증 호스트 경계 표는 C-7478345844에 있다. | 인증 수단 축과 강제 코드 위치를 연결한 표가 없었다. 이 문서의 2절이 그 표이다. 조직 0개, 1개, 여러 개의 조합과 비적용 이유는 2.2.1절에 있다. |
+| 2 | 기본 경로 전수와 고위험 교차 조합의 안정 fixture, 예상 redirect/deny/serve, cookie, 캐시, 감사, 결제 결과 | 미체크 | app 24경로×3언어 72건의 307은 C-7524784340에 있다. 권한 행별 실행 근거는 C-7141608932에 있다. | 로그인 후 조직 0/1/many와 역할별 화면은 `e7b5bbf`의 모의 API E2E가 다룬다(N4). 운영 로그인 뒤의 화면은 확인하지 않았다. 고위험 사례별 기대값은 [수용 원장](../p4-validation/acceptance-ledger.md#587-고위험-사례)에 모았고, 3절의 목록이 남은 조합이다. |
 | 3 | 패스키 분실, IdP 실패, 메일 지연, 일부 DNS 반영, 구/신 버전 혼재, 중간 권한 회수, 결제 webhook 지연 시나리오 검증 | 미체크 | 격리 실증은 C-7192128024, C-7206105794, C-7206204574, C-7505238898, C-7517367997, C-7526269939에 있다. | 실제 IdP, 외부 메일, 실제 DNS에서의 실행이 남아 있다. 4.1절에 시나리오별로 나누었다. |
 | 4 | 롤백 시 복구 가능/불가 항목과 운영 절차 명시 | 체크 | `docs/p2-host-org/infra-transition.md:65-76`, C-7523457223, C-7505718353 | 없음(문서 기준). |
 | 5 | registry/artifact 계약 불변, 교차 조직 누출 0, 인가 우회 0, 새 오과금 0, 핵심 복구 성공을 필수 gate로 둠 | 미체크 | 엣지 230건은 C-7456133961에, 운영 스크립트 288/290건은 C-7285751941에 있다. | gate 정의 문서와 운영 실행 결과가 필요하다. 3절 N1 항목이 "registry 계약"과 직접 관련된다. |
 | 6 | critical 결정의 별도 결정 이슈 | 미체크 | 미확인 | 결정 이슈 목록을 확인하지 못했다. |
-| 7 | fixture 준비, 실행, 정리 명령과 통제 가능한 clock/event | 미체크 | `scripts/test-host-migration-edge.py`, C-7192128024 | `HostMigrationBrowserFixtureTests`와 `RecoveryBrowserFixture`는 CI에서 skip된다고 C-7141564551이 적고 있다. |
+| 7 | fixture 준비, 실행, 정리 명령과 통제 가능한 clock/event | 미체크 | `scripts/test-host-migration-edge.py`, C-7192128024. 명령과 플래그는 [수용 원장](../p4-validation/acceptance-ledger.md#fixture-준비-실행-정리)에 모았다. | `HostMigrationBrowserFixtureTests`와 `RecoveryBrowserFixture`는 CI에서 skip된다고 C-7141564551이 적고 있다. |
 | 8 | rollback 3단계 분리 | 체크 | C-7456133961 | 없음(문서 기준). |
-| 9 | 운영 신호, 경보, 중단 판단 담당 역할과 P3/P4 인계 URL | 미체크 | `docs/p2-host-org/infra-transition.md`의 역할 분리와 #593, #595, #606 인계 | 운영 신호와 경보 항목의 확정 여부는 미확인이다. |
+| 9 | 운영 신호, 경보, 중단 판단 담당 역할과 P3/P4 인계 URL | 미체크 | `docs/p2-host-org/infra-transition.md`의 역할 분리와 #593, #595, #606 인계 | 신호와 기존 담당 역할은 [수용 원장](../p4-validation/acceptance-ledger.md#회귀-신호와-중단-역할)에 모았다. 경보 수신처와 실제 담당자는 소유자 결정이 남아 있다. |
 
-이슈 코멘트에서 반복해서 "미완료"로 적힌 항목은 다음과 같다: console과 admin의 공개 DNS가 NXDOMAIN인 점, 로그인 후 조직 0/1/many와 역할별 화면, 운영자 전용 호스트, 실제 IdP와 외부 메일, 운영 전환과 롤백, #627의 운영 보관소와 역할과 키 승인(C-7524784340, C-7598739839, C-7598785492).
+이슈 코멘트에서 반복해서 "미완료"로 적힌 항목은 다음과 같다: console과 admin의 공개 DNS가 NXDOMAIN인 점, 로그인 후 조직 0/1/many와 역할별 화면, 운영자 전용 호스트, 실제 IdP와 외부 메일, 운영 전환과 롤백, #627의 운영 보관소와 역할과 키 승인(C-7524784340, C-7598739839, C-7598785492). 이 가운데 조직 수와 역할별 화면은 2026-12-25 기준으로 모의 API E2E가 있고(N4), 운영 로그인 확인만 남았다.
 
 ### 1.2 저장소에 이미 있는 조합표
 
@@ -40,7 +41,7 @@
 | `docs/p2-host-org/team-rbac-contract.md:123-138` | 필수 거부와 경합 검증 ID F01~F14 | 그대로 사용한다. 이 문서의 2.2절 행과 F ID를 일대일로 연결하는 작업은 하지 않았다. |
 | `docs/p2-host-org/infra-transition.md:65-76` | 전환 단계별 복귀 | 4.2절이 인용한다. |
 | `docs/p2-host-org/auth-migration.md:20-25, 58-61` | 쿠키 속성과 호스트 이관 중 인증 거래 | 표 머리와 일부 행만 확인했고 본문 전체는 읽지 않았다. |
-| `docs/p2-host-org/routes.csv` | page 경로 61개 | 그대로 사용한다. |
+| `docs/p2-host-org/routes.csv` | page 경로 65개 | 운영자 화면 4개를 2026-12-25에 더했다. 행별 적용 여부와 확인한 언어, 테마, 폭은 [수용 원장](../p4-validation/acceptance-ledger.md#화면-경로별-적용과-확인-범위)에 있다. |
 | `docs/p3-auth/operator-authorization.md:5-17` | 운영자 동작 × 허용 역할 | 2.4절이 인용한다. |
 | `docs/p3-auth/operator-authentication.md`, `operator-console.md` | 운영자 인증 API와 화면 | 그대로 사용한다. 운영자 경로 수와 화면 섹션은 2026-12-19에 기준 커밋의 코드에 맞게 고쳤다. |
 | `intent/` | 미확인 | 표 머리 검색의 상위 40건 안에서 `intent/` 문서는 나오지 않았다. 전체를 확인하지는 못했다. |
@@ -122,6 +123,34 @@
 
 B8, B8a, B11, B11a, B11b의 판정은 2026-12-25에 서버 코드를 다시 읽어 고쳤다. 해당 서버 디렉터리는 기준 커밋 이후 변경이 없다. 테스트는 실행하지 않았다.
 
+### 2.2.1 조직 수별 조합
+
+로그인한 사용자가 속한 조직이 0개, 1개, 여러 개일 때의 화면을 나눈다. 판정은 `d23ce86`의 `web/app/[locale]/(app)/dashboard/page.tsx`와 `web/e2e/organization-roles.spec.ts`에서 읽었다. 이 E2E는 실제 Next 인증 경로에 모의 API(`web/e2e/mock-api-server.mjs`)를 연결하며 영어 화면만 연다. 서버의 역할별 거부는 2.2절의 B 행이 다룬다.
+
+| ID | 조직 수 | 역할 | 예상 결과 | 시험(`organization-roles.spec.ts`) |
+|---|---|---|---|---|
+| O1 | 0개 | 해당 없음. 멤버십이 없으면 조직 역할도 없다. | 200. 소속 조직이 없다는 제목과 조직 생성 링크를 보여 준다. 조직 선택 상자와 패키지 목록은 나타나지 않는다. | `zero organizations shows the signed-in empty state and creation link` |
+| O2 | 1개 | owner로 확인 | 그 조직을 자동으로 고르고 주소에 `?org=<조직 ID>`를 붙인다. 선택 상자와 패키지가 그 조직의 것이다. admin과 member가 조직 하나에만 속한 경우의 시험은 없다. | `one organization is selected automatically and shows its package data` |
+| O3 | 여러 개, 선택 전 | owner, admin, member | 자동으로 고르지 않는다. 조직 이름과 역할을 적은 링크 목록을 보여 주고 어느 조직의 패키지도 보여 주지 않는다. | `multiple organizations require selection and show the membership roles` |
+| O4 | 여러 개, 선택 뒤 | owner | 패키지와 패키지 준비 링크가 보인다. `/billing?org=`는 200이다. | `owner sees the package and the controls allowed for the role` |
+| O5 | 여러 개, 선택 뒤 | admin | 패키지와 패키지 준비 링크가 보인다. `/billing?org=`는 404이다. | `admin sees the package and the controls allowed for the role` |
+| O6 | 여러 개, 선택 뒤 | member | 패키지는 보이고 준비 링크는 없다. `/billing?org=`는 404이다. | `member sees the package and the controls allowed for the role` |
+| O7 | 여러 개, 전환 | owner인 조직에서 admin인 조직으로 | 주소와 선택 상자가 새 조직으로 바뀐다. 이전 조직의 패키지와 검색어는 남지 않는다. | `switching organizations discards the previous package data and search state` |
+
+조직 수를 나누지 않는 조합과 이유는 다음과 같다.
+
+| 조합 | 적용하지 않는 이유 |
+|---|---|
+| 로그인하지 않은 요청 × 조직 수 | 사용자를 모르므로 조직 수를 정할 수 없다. 관리 화면은 로그인으로 보낸다. |
+| 공개 호스트(io) × 조직 수 | 공개 화면은 조직 권한을 쓰지 않는다. 관리 화면은 관리 호스트로 보낸다(A1). |
+| 별칭(www, .net) × 조직 수 | 공개 정본으로 이동시키거나 거부할 뿐 화면을 제공하지 않는다(A2). |
+| 이전 app(legacy) × 조직 수 | 허용한 GET 경로에 조직 자원 경로가 없다(A7, N9). 조직 업무는 관리 주 호스트에서 한다. |
+| admin × 고객 조직 수 | 운영자 계정은 고객 조직의 멤버십과 독립이다(2.4절). |
+| registry × 사용자의 조직 수 | 토큰은 한 조직에 묶이고 세션 쿠키로 신원을 얻지 않는다(2.3절). 같은 조직과 다른 조직의 구분만 적용한다. |
+| artifact × 조직 수 | 서명 URL을 발급하기 전에 조직 권한을 판정한다. 이 호스트는 역할과 세션을 보지 않는다(A16, N8). |
+| 조직 0개 × owner, admin, member | 역할은 멤버십에 붙으므로 조합이 생기지 않는다. |
+| 본인 계정(B13) × 조직 수 | 계정 API는 조직과 무관하다. SSO 강제 여부에 따른 차이는 [계정 연결 문서](../p3-auth/account-connections.md)가 다룬다. |
+
 ### 2.3 registry 호스트의 토큰 종류 × 조직 × scope
 
 `AuthGuard`는 scope만 검사하고, 역할과 조직 바인딩은 store가 담당한다(`Publish/AuthGuard.swift:8-9` 주석). 토큰 경로는 별도 검증 대상이다.
@@ -165,9 +194,9 @@ B8, B8a, B11, B11a, B11b의 판정은 2026-12-25에 서버 코드를 다시 읽�
 |---|---|---|---|
 | N1 | registry 호스트에서 관리 접두사 목록 밖의 `/api/*` 경로(`/api/account/*`, `/api/sso/*`, `/api/invitations/*`, `/api/billing/*`, `/api/operator/*`, `/api/signing/*`) | `host-contract.md:49`는 "registry의 관리 UI/API는 404"라고 적는다. 기준 커밋의 엣지 차단 목록은 5종뿐이고(`infra/caddy/Caddyfile:237`), 같은 파일 236행 주석은 "목록을 함께 갱신하지 않으면 그 라우트가 레지스트리 호스트에 열린다"고 적는다. 서버는 고객 관리 API의 호스트를 검사하지 않는다. | 기준 커밋에서는 registry 호스트를 대상으로 이 접두사를 검사하는 fixture가 미발견이다. `registry-api-scope-edge-only` fixture는 목록 밖 `/api/*`가 api에 도달함을 확인한다. 완화 요인은 두 가지이다. 세션 쿠키가 host-only라서 브라우저는 registry 호스트로 쿠키를 보내지 않는다. `/api/operator/*`는 서버가 403으로 막는다(`Auth/OperatorConfiguration.swift:42-44`). **v0.19.6에 담긴 커밋 `7f880b4`가 이 공백을 닫았다.** 차단 목록을 11개 접두사로 늘리고, 엣지 fixture에 접두사별 루트와 하위 경로의 404 검사(`registry-management/api/<접두사>`)와 `registry-trusted-exchange` 통과 검사를 추가하며, 서버의 경로 등록과 매처가 어긋나면 실패하는 스크립트 테스트 `test_registry_management_matches_server_routes`(`scripts/tests/test_host_migration_configuration.py`)를 추가한다. 커밋 메시지는 운영 v0.19.4가 2026-12-19에 `/api/account`에 401로 응답했다고 적는다. v0.19.6 배포 뒤 2026-12-24에 같은 경로가 404로 응답하는 것을 확인했다. |
 | N3 | 고객 세션 쿠키와 운영자 쿠키를 함께 가진 브라우저 | 한 사람이 두 신원을 가질 때 CSRF와 신원이 섞이는지 확인이 필요하다. | 설계 의도 확인. 2026-12-19 조사에서는 두 쿠키를 함께 보내는 테스트가 미발견이었다. 코드는 두 신원을 분리한다. 운영자 세션 가드는 운영자 쿠키 이름만 읽고(`Auth/OperatorSessionGuard.swift:27-32`), 고객 세션 가드는 고객 쿠키 이름만 읽는다(`Auth/SessionGuard.swift:14`). 두 영역의 CSRF는 대조하는 쿠키와 대상 문자열이 다르며(`Auth/OperatorSecurityBoundary.swift:31-54`, `Auth/DashboardCSRF.swift:9-17`), 토큰이 서로 통하지 않음은 `OperatorCSRFTests.swift:16-30`이 확인한다. **2026-12-23에 시험으로 채웠다(`8db5c54`).** 고객 경로는 `OperatorSessionGuardTests.swift`의 `testBothRealmCookiesResolveOnlyTheCustomerSessionOnCustomerRoutes`가, 운영자 경로는 `OperatorRealmSeparationDBTests.swift`의 `testBothRealmCookiesResolveOnlyTheOperatorSessionOnOperatorRoutes`가 두 영역의 쿠키를 함께 보낸다. 각 경로는 자기 영역의 세션만 해석하고 다른 영역의 CSRF 토큰은 403으로 거부한다. 브라우저에서 두 쿠키가 한 호스트로 함께 전송되는 조건은 미확인이다. |
-| N4 | 로그인한 브라우저에서 조직 0개, 1개, 여러 개 × 역할별 화면과 조직 전환 | 수용 기준 1과 2의 핵심 축이다. | `web/e2e/`의 spec 파일 목록을 확인했다. 조직 수와 역할을 축으로 하는 spec 이름은 미발견이다. C-7524784340도 미완료라고 적는다. `package-access`, `service-accounts`, `tokens`, `sso` spec의 test 이름은 읽지 않았다. |
+| N4 | 로그인한 브라우저에서 조직 0개, 1개, 여러 개 × 역할별 화면과 조직 전환 | 수용 기준 1과 2의 핵심 축이다. | 2026-12-19 조사에서는 조직 수와 역할을 축으로 하는 spec이 미발견이었다. **2026-12-25에 `e7b5bbf`가 E2E로 채웠다.** `web/e2e/organization-roles.spec.ts`의 시험 7개가 조직 0개, 1개, 여러 개와 세 역할, 조직 전환을 확인한다(본문 대조, 2.2.1절 O1~O7). 실제 Next 인증 경로와 모의 API를 쓰고 영어 화면만 연다. [`d23ce86` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)에서 7개가 모두 통과했다. 운영에서 로그인한 화면은 확인하지 않았다. |
 | N5 | admin 역할의 SSO 설정, 감사 조회, 토큰 관리 거부(세션 경로) | admin은 owner와 member 사이의 역할이라 누락되기 쉽다. | 설계 의도 확인. 2026-12-19 조사에서는 admin 역할을 호출자로 써서 거부를 검증하는 테스트가 미발견이었다. 세션 경로의 코드는 owner만 허용한다. 감사 조회는 owner 멤버십이 없으면 찾을 수 없음으로 응답하고(`Orgs/FluentOrgStore.swift:196-204`), SSO 설정은 owner가 아니면 403이다(`SSO/SSOController.swift:84, 111`). 코드가 admin과 member를 같은 분기(owner가 아님)로 거부하므로 코드 결함은 아니다. **2026-12-23에 시험으로 채웠다(`8db5c54`).** 감사 조회, 토큰 발급·목록·폐기, 멤버 목록은 `OrgAdminAuthorizationDBTests.swift`의 `testAdminCallerCannotUseOwnerOnlyAuditTokenAndMemberListing`이, SSO 설정 조회·변경은 `SSOAdminAuthorizationDBTests.swift`의 `testAdminCallerCannotReadOrWriteSSOSettings`가 admin을 호출자로 써서 거부를 확인한다. |
-| N6 | 역할 강등 직후에 결제 webhook이 늦게 도착하는 경우 | 수용 기준 3의 "중간 권한 회수"와 "결제 webhook 지연"이 겹치는 조합이다. | 권한 회수와 결제 흐름의 조합은 저장소 테스트가 있다(B14 행). webhook 지연과의 결합은 격리 실증 코멘트 C-7206204574에만 있고, 저장소의 상시 fixture는 미발견이다. |
+| N6 | 역할 강등 직후에 결제 webhook이 늦게 도착하는 경우 | 수용 기준 3의 "중간 권한 회수"와 "결제 webhook 지연"이 겹치는 조합이다. | 권한 회수와 결제 흐름의 조합은 저장소 테스트가 있다(B14 행). 2026-12-19 조사에서는 webhook 지연과의 결합이 격리 실증 코멘트 C-7206204574에만 있었다. **2026-12-25에 `bf4736d`가 시험으로 채웠다.** `DemotedOwnerWebhookDBTests.swift`의 `testDelayedWebhookSettlesOnceWithoutRestoringDemotedOwnerAccess`(본문 대조)가 강등 전에 결제한 주문의 웹훅을 강등 뒤에 보낸다. 같은 웹훅을 동시에 두 번, 이어서 한 번 더 보내도 이벤트는 1건이고 결제는 한 번만 확정된다. 강등된 사용자의 결제 조회와 해지는 계속 404이고 역할은 member로 남는다. 대기 순서는 sleep이 아니라 DB 잠금 관찰로 맞춘다. 이 시험을 포함한 CI의 완료 결과는 미확인이며, 실제 결제사의 재전송과 지연도 확인하지 않았다. |
 | N7 | split 프로필을 켠 상태에서 실제 Next와 실제 Vapor를 결합한 요청 | 엣지 fixture의 upstream은 합성 서버이다. 엣지가 통과시킨 요청을 서버가 계약대로 처리하는지는 별개의 사실이다. | `HostMigrationBrowserFixtureTests.swift:24 testHostMigrationBrowserPhase`가 이 결합을 다루지만 CI에서 skip된다(C-7141564551). 격리 환경에서의 실행 기록은 C-7192128024에 있다. |
 | N9 | 이전 app 호스트의 읽기 allowlist 경로 × 비소속 사용자 | 이관 중에 허용되는 읽기 경로가 조직 경계를 지키는지 확인이 필요하다. | 설계 의도 확인. 2026-12-19 조사에서는 `DashboardHostMigrationTests`와 `DashboardOriginsTests`에 교차 조직 사례가 미발견이었다. 이 조합은 호스트에 따라 인가가 달라지는 구조가 아니다. 이전 호스트의 GET 허용 목록은 다섯 경로이고 정확히 일치할 때만 허용하며(`Auth/DashboardOrigins.swift:66, 89-91`), 조직 ID를 경로에 담는 GET 경로가 없다. 조직 ID가 들어가는 허용 경로는 POST 결제 승인 하나이다(`Auth/DashboardOrigins.swift:69-72`). **2026-12-23에 시험으로 채웠다(`8db5c54`).** `DashboardOriginsTests.swift`의 `legacyReadsOfOrganizationResourcesAreNotAllowed`가 조직 자원 경로의 GET·HEAD가 허용 목록에 없음을, `DashboardHostMigrationTests.swift`의 `testLegacyHostRejectsOrganizationResourceReads`가 이전 호스트의 조직 자원 GET이 409임을 단언한다. 교차 조직 사용자를 직접 쓰는 사례는 여전히 없다. |
 | N10 | 강등 직후의 SSR 화면과 캐시 | API는 다음 요청부터 거부하지만, 화면이 이전 역할의 내용을 캐시에서 보여 줄 수 있다. | 설계 의도 확인. 후보 테스트 `DashboardCachePolicyTests.swift:34 testManagementSuccessIsPrivateForAnonymousCookieAndBearerRequests`와 `:67 testCorsPreflightIsPrivateAndPreservesTheAllowedOrigin`은 `/api/*` 응답의 캐시 헤더만 다룬다. 앱 레이아웃이 요청마다 세션 사용자를 조회한다는 점(`web/app/[locale]/(app)/layout.tsx:22`, `web/lib/auth/session.ts:17, 59-62`)은 미대조이다. 앱 화면 HTML의 캐시 헤더와, 클라이언트 내비게이션에서 이전 역할의 메뉴가 표시로 남는지는 미확인이며 브라우저 실행으로만 닫을 수 있다. |
@@ -192,8 +221,8 @@ B8, B8a, B11, B11a, B11b의 판정은 2026-12-25에 서버 코드를 다시 읽�
 | 메일 지연 | 재설정 3,600초, 초대 7일 등 유효 시간과 만료 뒤의 안내(`auth-migration.md:58-60`) | C-7517367997, C-7526269939 | 외부 메일 사업자의 지연과 반송 |
 | 일부 DNS 반영 | 프로필별 호스트 응답(A17 행), 반영 전 호스트가 404를 유지한다는 규칙 | C-7206105794, C-7506859420 | 실제 DNS 등록, TTL, TLS 발급, 지역별 반영 차이 |
 | 구/신 버전 혼재 | 이미지와 환경 파일을 함께 되돌려야 한다는 규칙 | C-7206105794, C-7206204574, C-7265150220 | 운영 배포 중의 혼재 구간 관측 |
-| 중간 권한 회수 | 요청마다 역할을 다시 읽는다는 규칙과 404 응답(B14 행) | C-7141608932, C-7206204574 | 없음. 저장소 테스트로 닫을 수 있다(N6, N10 제외). |
-| 결제 webhook 지연 | 중복 이벤트와 부분 취소에서 권한을 다시 확인한다는 규칙 | C-7206204574(합성 이벤트) | 실제 결제 사업자의 재전송과 지연 |
+| 중간 권한 회수 | 요청마다 역할을 다시 읽는다는 규칙과 404 응답(B14 행) | C-7141608932, C-7206204574 | 없음. 저장소 테스트로 닫을 수 있다. N6은 `bf4736d`가 채웠고, N10은 브라우저 실행이 필요하다. |
+| 결제 webhook 지연 | 중복 이벤트와 부분 취소에서 권한을 다시 확인한다는 규칙 | C-7206204574(합성 이벤트), `DemotedOwnerWebhookDBTests.swift`(N6, CI 완료 결과 미확인) | 실제 결제 사업자의 재전송과 지연 |
 
 ### 4.2 rollback 3단계의 분류
 
@@ -219,5 +248,6 @@ rollback 계약 전체에 대해 문서로 확정할 수 있는 것과 운영 �
 - B6, B13 행과 2.3절의 C1, C4, C6, C7, C12 행, 2.4절의 D1, D8 행의 테스트 이름은 미확인이다.
 - 2026-12-23에 추가한 시험(B3, B5, D4, N3, N5, N9)은 `server/Tests/RegistryAPITests/`에서 이름을 확인했고 줄 번호는 적지 않았다. 병합본 `5acc084`의 Linux 전체 실행에서 XCTest 1317건 실패 0(skip 21)이었다. 실행 기록은 [s18 계획](../s18-closeout/plan.md) 5단계에 있다.
 - `docs/p2-host-org/auth-migration.md`의 본문 전체와 `intent/` 디렉터리는 읽지 않았다.
-- C-6859992375가 언급한 초기 감사 로컬 자료(`587-initial-audit`, `587-route-audit` 등)의 저장소 안 위치는 미확인이다.
+- C-6859992375가 언급한 초기 감사 로컬 자료(`587-initial-audit`, `587-route-audit` 등)는 커밋되지 않은 로컬 작업 파일이다. 고위험 사례 14건은 [수용 원장](../p4-validation/acceptance-ledger.md#587-고위험-사례)으로 옮겼다.
+- 2.2.1절과 N4의 시험은 CI 기록으로 통과를 확인했다. N6의 시험은 본문만 읽었고 CI 완료 결과는 미확인이다.
 - 2.2절의 행과 `team-rbac-contract.md`의 F01~F14, `host-contract.md`의 P2-A 검증 ID를 일대일로 연결하지 않았다.

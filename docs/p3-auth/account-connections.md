@@ -56,16 +56,24 @@ Playwright)과 GitHub, 보안·도메인·디자인/웹 지침·React 성능·�
 7. 로컬 계정 연결 해제와 제공자의 OAuth 동의/토큰 철회를 분리해 안내한다. 보관하지 않은 토큰을 나중에 폐기했다고 주장하지 않는다. 외부 철회 API·안내 링크와 실패 의미는 추가 조사한다.
 8. 토큰·code·verifier·nonce·비밀·raw subject를 URL·감사 detail·오류에 넣지 않는다. 만료·충돌·마지막 자격 거부는 안전한 3언어 안내와 로그인/재시도/다른 수단 등록 경로로 연결한다.
 
-## 인터페이스 영향표 초안
+## 인터페이스 영향표
 
-| 영역 | 필요한 대조 |
-|---|---|
-| RegistryCore/DB | 기존 identity 제약 재사용, 동작 증명/시도 persistence와 additive migration, 설정/RP 상태 판정 |
-| RegistryAPI | 현재 계정 재인증, 연결 시작/callback/해제, 세션 회전, 기존 패스키·비밀번호·MFA 경합 경계 |
-| OpenAPI/웹 | 상태·실패 DTO/생성 타입, 현재 계정 보안 UI와 fresh proof, 늦은 응답/actor 변경/미저장 입력 보호 |
-| 메일/감사 | 연결/해제 알림과 실패/복구 감사, 전달 실패와 실제 SMTP/SES 증거 분리 |
-| CLI/MCP/skills | 별도 소셜 CLI 로그인은 추가하지 않는다. API 영향과 설치 계약 비영향을 근거로 확인한다. |
-| 운영 | 실제 전용 IdP 설정은 #589 외부 전제로 유지. 공급자 비활성화·RP 이관·혼합 버전/rollback이 자격 보호를 깨지 않는지 확인한다. |
+구현 전에 쓴 초안을 2026-12-25에 `d23ce86`의 코드와 대조해 확정했다. 시험은 이름과 본문만 확인했고 실행하지 않았다.
+
+| 면 | 영향 | 근거와 이유 |
+|---|---|---|
+| DB migration | 있음 | `AddAuthenticationChallengeContext`가 인증 챌린지에 `context` 필드를 더한다. 소셜 신원은 #589의 `social_identities`와 고유 제약을 그대로 쓴다. |
+| API·DTO | 있음 | 재인증 상태와 비밀번호 증명, 비밀번호 설정·제거, 패스키 제거, 연결 해제는 `AccountCredentialController`가 맡는다. 연결 시작은 `AccountSocialLinkController`, 패스키 등록은 `AccountPasskeyRegistrationController`, 증명 저장과 소비는 `AccountActionProofStore`가 맡는다. |
+| OpenAPI | 있음 | `contracts/openapi/management-v1.yaml`의 `/api/account/reauth/*`, `/api/account/connections/*`, `/api/account/password`, `/api/account/passkeys*`다. Registry 읽기 계약은 계정 자격을 다루지 않아 영향이 없다. |
+| 생성 타입 | 있음 | `web/lib/api/management.ts`를 `pnpm --dir web run gen:api`로 만든다. 읽기 계약 타입 `web/lib/api/registry.ts`에는 영향이 없다. |
+| 웹 호출부 | 있음 | `AccountMethods.tsx`, `AccountActionProof.tsx`, `web/lib/auth/account-proofs.ts`다. |
+| 권한 | 없음 | 본인 계정만 다루므로 조직 역할과 토큰 scope가 바뀌지 않는다. 대신 본인 세션, 화면 계정과 일치하는 `X-Account-User-ID`, 동작에 묶인 증명을 요구한다. |
+| 감사 | 있음 | 연결과 해제는 `account.identity.linked`, `account.identity.unlinked`, 연결 실패는 `account.identity.link.*`로 남는다. 비밀번호, 패스키, 재인증, 자격 변경 거부는 각각 `account.password.*`, `account.passkey.*`, `account.reauthentication.*`, `account.credential.change.*`로 남는다. |
+| 메일 | 일부 | 새 패스키를 등록하면 보안 알림을 보낸다. 전달에 실패하면 경고 로그만 남고 등록은 유지된다. 소셜 연결과 해제, 비밀번호 설정과 제거는 메일을 보내지 않는다. 초안은 연결·해제 알림을 대조 항목으로 적었으나 구현에는 없다. |
+| CLI·MCP·skills | 없음 | `RegistryCLI`, `mcp/src`, `agent-skills`에 계정 연결 코드가 없다. 이 도구들은 레지스트리 토큰을 쓰고 계정 세션을 쓰지 않는다. |
+| 테스트 | 있음 | 서버는 `AccountActionProofDBTests`, `AccountCredentialHTTPDBTests`, `AccountCredentialContractTests`, `AccountCredentialRoutingTests`, `AccountSocialLinkDBTests`, `AccountSocialProofDBTests`, `AccountSSOProofHTTPDBTests`, `AccountPasskeyProofDBTests`, `AccountPasskeyRegistrationContextTests`, `AccountTeamSecurityDBTests`다. 웹은 `web/e2e/account-methods.spec.ts`와 `web/e2e/account-team.spec.ts`다. |
+| fixture | 있음 | 서버 시험은 합성 IdP와 격리 DB를, 웹 시험은 `web/e2e/mock-api-server.mjs`를 쓴다. `account-methods.spec.ts`는 거부 화면만 다루고 증명을 발급하지 않는다. |
+| 운영 문서 | 일부 | 새 설정은 없다. 공급자 등록과 시크릿은 [#589 운영 연동 준비](social-login.md#운영-연동-준비)를 따른다. 실제 공급자를 연결한 운영 확인은 미확인이다. |
 
 ## 동적 검증 계획
 
