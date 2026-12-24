@@ -29,10 +29,23 @@ const ME = {
   ],
 };
 
+// Dedicated, read-only fixtures for organization-roles.spec.ts.
+const roleMatrixOrganizations = [
+  { id: "00000000-0000-0000-0000-0000000000d1", slug: "matrix-owner", name: "Matrix Owner", role: "owner", claimedScope: "matrixowner" },
+  { id: "00000000-0000-0000-0000-0000000000d2", slug: "matrix-admin", name: "Matrix Admin", role: "admin", claimedScope: "matrixadmin" },
+  { id: "00000000-0000-0000-0000-0000000000d3", slug: "matrix-member", name: "Matrix Member", role: "member", claimedScope: "matrixmember" },
+];
+const roleMatrixSessions = new Map([
+  ["e2e-organization-roles-empty", []],
+  ["e2e-organization-roles-single", roleMatrixOrganizations.slice(0, 1)],
+  ["e2e-organization-roles-many", roleMatrixOrganizations],
+]);
+
 const createdOrganizations = new Map();
 const createdPackages = new Map();
 const sessionValue = req => (req.headers.cookie ?? "").match(/(?:^|;\s*)swr_session=([^;]+)/)?.[1] ?? "";
 function organizationsForSession(session) {
+  if (roleMatrixSessions.has(session)) return roleMatrixSessions.get(session);
   // shortcut: synthetic sessions model one created org; extend when multi-org mock E2E is added.
   if (createdOrganizations.has(session)) return [createdOrganizations.get(session)];
   const seeded = session === `${FAKE_SESSION_VALUE}-signing` || /^e2e-(?:account-team|packages-signing|observe-integrate)-[a-zA-Z0-9-]+$/.test(session);
@@ -43,6 +56,7 @@ function meForSession(session) {
 }
 
 function hasSessionCookie(req) {
+  if (roleMatrixSessions.has(sessionValue(req))) return true;
   const cookieHeader = req.headers.cookie ?? "";
   return cookieHeader
     .split(";")
@@ -709,6 +723,14 @@ const server = createServer(async (req, res) => {
     const state = packageSigningState(req);
     if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
     if (method === "GET" && /\/packages$/.test(url)) {
+      const session = sessionValue(req);
+      if (roleMatrixSessions.has(session)) {
+        const orgID = /^\/api\/orgs\/([^/]+)\/packages$/.exec(requestURL.pathname)?.[1];
+        const org = roleMatrixSessions.get(session).find(item => item.id === orgID);
+        if (!org) { sendJson(res, 404, { status: 404 }); return; }
+        sendJson(res, 200, [{ id: org.id, scope: org.claimedScope, name: "fixture-kit", visibility: "private",
+          versionCount: 1, latestVersion: "1.0.0", signed: false }]); return;
+      }
       const seeded = sessionValue(req).startsWith("e2e-packages-signing-") || sessionValue(req).startsWith("e2e-observe-integrate-") ||
         sessionValue(req).startsWith("e2e-account-team-tokens-") || sessionValue(req).startsWith("e2e-account-team-service-");
       const orgID = /^\/api\/orgs\/([^/]+)\/packages$/.exec(requestURL.pathname)?.[1];

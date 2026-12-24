@@ -46,6 +46,7 @@ export default defineConfig({
       timeout: 180_000,
       env: {
         PORT: String(PORT),
+        ADMIN_ORIGIN: `https://admin.localhost:${PORT}`,
         NEXT_PUBLIC_APP_BASE_URL: baseURL,
         NEXT_PUBLIC_REGISTRY_BASE_URL: "https://registry.example.test",
         // 서버 전용(빌드타임 인라인 아님) — dashboard 인증 가드(next/headers 쿠키 forward)와
