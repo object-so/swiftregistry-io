@@ -9,9 +9,11 @@ import XCTVapor
 
 final class TossBillingDBTests: XCTestCase {
     actor FakeToss: TossClient {
-        nonisolated let environment = "test"
+        nonisolated let environment: String
         nonisolated let credentialID: String
-        init(credentialID: String = "synthetic-credential-v1") { self.credentialID = credentialID }
+        init(credentialID: String = "synthetic-credential-v1", environment: String = "test") {
+            self.credentialID = credentialID; self.environment = environment
+        }
         nonisolated let cipher = try! BillingKeyCipher(data: Data(repeating: 7, count: 32))
         var deleted: [String] = []
         var deleteFails = false
@@ -34,8 +36,12 @@ final class TossBillingDBTests: XCTestCase {
         var loseResponse = false
         func setLoseResponse(_ value: Bool) { loseResponse = value }
         func setLookupOverride(_ value: TossPayment?) { lookupOverride = value }
+        var onLookup: (@Sendable () async throws -> Void)?
+        func setOnLookup(_ callback: @escaping @Sendable () async throws -> Void) { onLookup = callback }
+        var callCounts: [Int] { [issues, orders.count, lookups.count, refunds.count, operatorCancellationCalls, deleted.count] }
         func payment(orderId: String) async throws -> TossPayment? {
             lookups.append(orderId)
+            try await onLookup?()
             if let lookupOverride { return lookupOverride }
             guard settledOrders.contains(orderId) else { return nil }
             return receipt(orderId)
@@ -3480,6 +3486,326 @@ extension TossBillingDBTests {
                     XCTAssertEqual(afterRegistration, [attempt.orderID], "A fresh registration still requires a new explicit confirmation")
                 }
             }
+        }
+    }
+}
+
+extension TossBillingDBTests {
+    private static func billingRecords(_ app: Application, org: UUID) async throws -> [String: String] {
+        let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+        var records: [String: String] = [:]
+        for table in ["organization_subscriptions", "billing_confirmations", "billing_payment_attempts",
+                      "billing_usage_entries", "billing_usage_invoices", "usage_rollups"] {
+            let row = try await sql.raw("""
+                SELECT COALESCE(jsonb_agg(to_jsonb(item) ORDER BY item.id), '[]')::text AS records
+                FROM \(ident: table) item WHERE organization_id = \(bind: org)
+                """).first()
+            records[table] = try XCTUnwrap(row).decode(column: "records", as: String.self)
+        }
+        return records
+    }
+
+    private func request(_ app: Application, _ method: HTTPMethod, _ path: String, body: [String: String] = [:], expect status: HTTPStatus,
+                         caller: String = "owner", authenticate: (inout XCTHTTPRequest) -> Void = TossBillingDBTests.session) async throws {
+        try await app.test(method, path, beforeRequest: { req in
+            authenticate(&req)
+            if method == .POST { try req.content.encode(body, as: .json) }
+        }, afterResponse: { res async in XCTAssertEqual(res.status, status, "\(caller) \(method) \(path)") })
+    }
+
+    private func sendWebhook(_ app: Application, type: String, createdAt: String, data: [String: Any]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["eventType": type, "createdAt": createdAt, "data": data])
+        try await app.test(.POST, "api/billing/toss/webhook", beforeRequest: { req in
+            req.headers.add(name: "tosspayments-webhook-transmission-time", value: "2026-11-03T00:00:00Z")
+            req.headers.add(name: "tosspayments-webhook-transmission-id", value: "synthetic-" + type + createdAt)
+            req.headers.add(name: "tosspayments-webhook-signature", value: Self.signature(body))
+            req.body.writeBytes(body)
+        }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+    }
+
+    func testRejectedCrossOrganizationRequestsPreserveBothOrganizationsPaymentsAndUsage() async throws {
+        try await withDB { app, org, fake in
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            let other = try Organization(name: "Other billing records", slug: "other-billing-records")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            try await Membership(userID: XCTUnwrap(quote.actorID), organizationID: otherID, role: .owner).create(on: app.db)
+            let ownKey = try await self.customer(app, org: org), otherKey = try await self.customer(app, org: otherID)
+            let now = Date()
+            for id in [org, otherID] {
+                let attempt = BillingPaymentAttempt()
+                attempt.$organization.id = id
+                attempt.orderID = "synthetic-cross-" + id.uuidString
+                attempt.periodStart = now
+                attempt.periodEnd = now.addingTimeInterval(86_400)
+                attempt.completed = true
+                attempt.paymentStatus = "paid"
+                attempt.reconciliationPending = false
+                try await attempt.create(on: app.db)
+                try await self.seedEstimatedUsage(app, org: id, at: now, bytes: 1000)
+                let rollup = UsageRollup()
+                rollup.$organization.id = id
+                rollup.period = BillingController.period(now)
+                rollup.transferBytes = 1000
+                rollup.storageBytes = 123
+                rollup.computedAt = now
+                try await rollup.create(on: app.db)
+            }
+            _ = try await self.unpaidUsageInvoice(app, org: org)
+            let foreignInvoice = try await self.unpaidUsageInvoice(app, org: otherID).requireID()
+            let before = try await [Self.billingRecords(app, org: org), Self.billingRecords(app, org: otherID)]
+            for table in ["organization_subscriptions", "billing_payment_attempts", "billing_usage_entries", "billing_usage_invoices", "usage_rollups"] {
+                XCTAssertTrue(before.allSatisfy { $0[table] != "[]" }, table)
+            }
+            let calls = await fake.callCounts
+
+            let own = "api/orgs/\(org)/billing", foreign = "api/orgs/\(otherID)/billing"
+            let confirmation = try quote.requireID().uuidString
+            try await self.request(app, .POST, own + "/prepare", body: ["authKey": "synthetic-cross-auth", "customerKey": otherKey], expect: .forbidden)
+            try await self.request(app, .POST, own + "/invoices/\(foreignInvoice)/prepare",
+                                   body: ["authKey": "synthetic-cross-auth", "customerKey": ownKey], expect: .notFound)
+            try await self.request(app, .GET, own + "/invoices/\(foreignInvoice)", expect: .notFound)
+            try await self.request(app, .POST, foreign + "/confirm", body: ["confirmationID": confirmation], expect: .notFound)
+            try await self.request(app, .GET, foreign + "/confirmations/" + confirmation, expect: .notFound)
+
+            let after = try await [Self.billingRecords(app, org: org), Self.billingRecords(app, org: otherID)]
+            XCTAssertEqual(after, before)
+            let callsAfter = await fake.callCounts
+            XCTAssertEqual(callsAfter, calls)
+        }
+    }
+
+    func testNonOwnerTeamServiceAndOperatorCallersNeverReachTheProvider() async throws {
+        try await withDB { app, org, fake in
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            let invoice = try await self.unpaidUsageInvoice(app, org: org).requireID()
+            let ownerID = try XCTUnwrap(quote.actorID), confirmation = try quote.requireID().uuidString
+            let authorization = try ["authKey": "synthetic-denied-auth", "customerKey": BillingConfirmations.input(quote).customerKey]
+            let requests: [(HTTPMethod, String, [String: String])] = [
+                (.POST, "/customer-key", [:]), (.POST, "/authorize", authorization), (.POST, "/prepare", authorization),
+                (.POST, "/confirm", ["confirmationID": confirmation]), (.GET, "/confirmations/" + confirmation, [:]),
+                (.GET, "", [:]), (.GET, "/payments", [:]), (.GET, "/invoices", [:]), (.GET, "/invoices/\(invoice)", [:]),
+                (.POST, "/invoices/\(invoice)/prepare", authorization), (.POST, "/cancel", [:]),
+            ]
+            let before = try await Self.billingRecords(app, org: org)
+            let calls = await fake.callCounts
+            func assertDenied(_ caller: String, _ status: HTTPStatus = .notFound,
+                              authenticate: (inout XCTHTTPRequest) -> Void = TossBillingDBTests.session) async throws {
+                for (method, path, body) in requests {
+                    try await self.request(app, method, "api/orgs/\(org)/billing" + path, body: body, expect: status,
+                                           caller: caller, authenticate: authenticate)
+                }
+                let after = try await Self.billingRecords(app, org: org)
+                XCTAssertEqual(after, before, caller)
+                let callsAfter = await fake.callCounts
+                XCTAssertEqual(callsAfter, calls, caller)
+            }
+
+            let value = try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$user.$id == ownerID).first()
+            let membership = try XCTUnwrap(value)
+            for role: MembershipRole in [.admin, .member] {
+                membership.role = role
+                try await membership.update(on: app.db)
+                try await assertDenied(role.rawValue)
+            }
+            let team = try Team(organizationID: org, name: "Billing")
+            try await team.create(on: app.db)
+            try await TeamMembership(organizationID: org, teamID: team.requireID(), membershipID: membership.requireID()).create(on: app.db)
+            try await assertDenied("Team member")
+            try await membership.delete(on: app.db)
+            try await assertDenied("revoked owner")
+
+            let account = try OperatorAccount(id: ownerID, email: "billing-operator@example.invalid", name: "Operator")
+            account.state = .active
+            account.emailVerifiedAt = Date()
+            try await account.create(on: app.db)
+            for role: OperatorRole in [.superadmin, .billing] {
+                let grant = OperatorGrant()
+                grant.$account.id = ownerID
+                grant.role = role
+                grant.createdAt = Date()
+                try await grant.create(on: app.db)
+            }
+            try await assertDenied("operator without membership")
+
+            // The session stub resolves any token to the restored owner, so only the credential type can be rejected below.
+            try await Membership(userID: ownerID, organizationID: org, role: .owner).create(on: app.db)
+            try await assertDenied("operator session", .unauthorized) { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: ("swr_operator_session", .init(string: "synthetic-session")))
+            }
+            let service = try ServiceAccount(organizationID: org, name: "Billing automation", createdBy: ownerID)
+            try await service.create(on: app.db)
+            let material = Self.hasher().generateServiceCredential()
+            try await ServiceAccountCredential(organizationID: org, serviceAccountID: service.requireID(), issuedBy: ownerID,
+                tokenHash: material.hash, scopes: [.packageAdmin]).create(on: app.db)
+            try await assertDenied("service account", .unauthorized) { req in
+                req.headers.bearerAuthorization = .init(token: material.plaintext)
+            }
+
+            try await self.request(app, .POST, "api/orgs/\(org)/billing/confirm", body: ["confirmationID": confirmation], expect: .ok)
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 1)
+        }
+    }
+
+    func testConfirmationCannotBeSubmittedByAnotherOwnerOfTheSameOrganization() async throws {
+        try await withDB { app, org, fake in
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            let confirmation = try quote.requireID().uuidString, path = "api/orgs/\(org)/billing"
+            let user = User(email: "second-billing-owner@example.invalid", name: "Second owner")
+            try await user.create(on: app.db)
+            let userID = try user.requireID()
+            try await Membership(userID: userID, organizationID: org, role: .owner).create(on: app.db)
+            let ownerSession = app.sessionStoreFactory
+            let actor = AuthenticatedActor(userID: userID, email: user.email, name: user.name, memberships: [])
+            app.sessionStoreFactory = { _ in Session(actor) }
+            let before = try await Self.billingRecords(app, org: org)
+            let calls = await fake.callCounts
+            try await self.request(app, .GET, path, expect: .ok, caller: "second owner")
+            try await self.request(app, .GET, path + "/confirmations/" + confirmation, expect: .notFound, caller: "second owner")
+            try await self.request(app, .POST, path + "/confirm", body: ["confirmationID": confirmation], expect: .notFound, caller: "second owner")
+            let after = try await Self.billingRecords(app, org: org)
+            XCTAssertEqual(after, before)
+            let callsAfter = await fake.callCounts
+            XCTAssertEqual(callsAfter, calls)
+            app.sessionStoreFactory = ownerSession
+            try await self.request(app, .POST, path + "/confirm", body: ["confirmationID": confirmation], expect: .ok)
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 1)
+        }
+    }
+
+    func testNewBillingKeySurvivesSuspensionAndLateDeletionOfThePreviousKey() async throws {
+        try await withDB { app, org, fake in
+            let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            let suspended = try await self.renewalSubscription(app, org: org, end: now.addingTimeInterval(-4 * 86_400), status: .pastDue)
+            XCTAssertEqual(suspended.effectiveTier(), .free)
+            let other = try Organization(name: "Unaffected billing key", slug: "unaffected-billing-key")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            let unaffected = try await self.renewalSubscription(app, org: otherID, end: now.addingTimeInterval(86_400))
+            unaffected.billingKey = try fake.cipher.encrypt("synthetic-other-key")
+            try await unaffected.update(on: app.db)
+            let otherBefore = try await Self.billingRecords(app, org: otherID)
+
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            try await self.request(app, .POST, "api/orgs/\(org)/billing/confirm", body: ["confirmationID": quote.requireID().uuidString], expect: .ok)
+            let installed = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(installed?.status, .active)
+            XCTAssertEqual(installed?.effectiveTier(), .pro)
+            XCTAssertEqual(try fake.cipher.decrypt(XCTUnwrap(installed?.billingKey)), "synthetic-billing-fixture")
+            let subscription = try await Self.billingRecords(app, org: org)["organization_subscriptions"]
+
+            try await Self.runCleanup(app, at: Date().addingTimeInterval(61))
+            let deleted = await fake.deleted
+            XCTAssertEqual(deleted, ["synthetic-renewal-key"])
+            try await self.sendWebhook(app, type: "BILLING_DELETED", createdAt: "2026-12-25T00:00:00.000000",
+                                       data: ["billingKey": "synthetic-renewal-key", "reason": "synthetic deletion"])
+            let events = try await BillingWebhookEvent.query(on: app.db).count()
+            XCTAssertEqual(events, 1)
+            let retained = try await Self.billingRecords(app, org: org)["organization_subscriptions"]
+            XCTAssertEqual(retained, subscription)
+            let otherAfter = try await Self.billingRecords(app, org: otherID)
+            XCTAssertEqual(otherAfter, otherBefore)
+        }
+    }
+
+    func testPaidReceiptGrantsProOnlyInItsEnvironmentAndToItsCustomer() async throws {
+        try await withDB { app, org, fake in
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            await fake.setLoseResponse(true)
+            try await self.request(app, .POST, "api/orgs/\(org)/billing/confirm", body: ["confirmationID": quote.requireID().uuidString], expect: .badGateway)
+            let orders = await fake.orders
+            let order = try XCTUnwrap(orders.first)
+            let before = try await Self.billingRecords(app, org: org)
+            // Same order, merchant and credential: only the environment differs.
+            let live = FakeToss(environment: "live")
+            await live.setLookupOverride(TossPayment(paymentKey: "synthetic-live-payment", orderId: order, mId: "synthetic-merchant",
+                currency: "KRW", type: "BILLING", method: "카드", totalAmount: 9900, balanceAmount: 9900, status: "DONE"))
+            let at = Date().addingTimeInterval(121)
+            try await Self.usageReconcile(app, fake: live, at: at)
+            let liveCalls = await live.callCounts
+            XCTAssertEqual(liveCalls, [0, 0, 0, 0, 0, 0])
+            let after = try await Self.billingRecords(app, org: org)
+            XCTAssertEqual(after, before)
+
+            let value = try await BillingController.subscription(org, on: app.db)
+            let subscription = try XCTUnwrap(value)
+            subscription.customerKey = BillingController.newCustomerKey()
+            try await subscription.update(on: app.db)
+            // The scheduler runs a job once per interval.
+            try await Self.usageReconcile(app, fake: fake, at: at.addingTimeInterval(61))
+            let lookups = await fake.lookups
+            XCTAssertEqual(lookups, [order])
+            let unchanged = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(unchanged?.tier, .free)
+            XCTAssertEqual(unchanged?.currentPeriodStart, subscription.currentPeriodStart)
+            XCTAssertEqual(unchanged?.currentPeriodEnd, subscription.currentPeriodEnd)
+        }
+    }
+
+    func testWebhookForAnotherOrganizationsOrderChangesOnlyThatOrganization() async throws {
+        try await withDB { app, org, _ in
+            _ = try await self.customer(app, org: org)
+            let owners = try await Membership.query(on: app.db).filter(\.$organization.$id == org).all()
+            let other = try Organization(name: "Webhook order owner", slug: "webhook-order-owner")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            try await Membership(userID: XCTUnwrap(owners.first).$user.id, organizationID: otherID, role: .owner).create(on: app.db)
+            _ = try await self.customer(app, org: otherID)
+            for id in [org, otherID] {
+                let value = try await BillingController.subscription(id, on: app.db)
+                let subscription = try XCTUnwrap(value)
+                let attempt = BillingPaymentAttempt()
+                attempt.$organization.id = id
+                attempt.orderID = BillingController.orderID(org: id, start: subscription.currentPeriodStart)
+                attempt.periodStart = subscription.currentPeriodStart
+                attempt.periodEnd = subscription.currentPeriodEnd
+                attempt.completed = false
+                try await attempt.create(on: app.db)
+            }
+            let before = try await Self.billingRecords(app, org: org)
+            let foreign = try await BillingPaymentAttempt.query(on: app.db).filter(\.$organization.$id == otherID).first()
+            let order = try XCTUnwrap(foreign).orderID
+            for (status, createdAt, balance, tier, state) in [
+                ("DONE", "2026-12-25T00:00:00Z", 9900, PlanTier.pro, SubscriptionStatus.active),
+                ("CANCELED", "2026-12-25T01:00:00Z", 0, .free, .canceled),
+            ] {
+                try await self.sendWebhook(app, type: "PAYMENT_STATUS_CHANGED", createdAt: createdAt,
+                                           data: ["orderId": order, "status": status, "totalAmount": 9900, "balanceAmount": balance])
+                let changed = try await BillingController.subscription(otherID, on: app.db)
+                XCTAssertEqual(changed?.tier, tier)
+                XCTAssertEqual(changed?.status, state)
+                let after = try await Self.billingRecords(app, org: org)
+                XCTAssertEqual(after, before, status)
+            }
+        }
+    }
+
+    func testPaymentLookupRunsAfterReservationCommitsWithoutHoldingLocks() async throws {
+        try await withDB { app, org, fake in
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            await fake.setLoseResponse(true)
+            try await self.request(app, .POST, "api/orgs/\(org)/billing/confirm", body: ["confirmationID": quote.requireID().uuidString], expect: .badGateway)
+            await fake.setOnLookup {
+                let reserved = try await BillingPaymentAttempt.query(on: app.db).filter(\.$organization.$id == org).first()
+                XCTAssertNotNil(reserved?.leaseToken, "The lookup reservation must be committed")
+                XCTAssertNotNil(reserved?.lastLookupAt, "The lookup reservation must be committed")
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    let row = try await sql.raw("SELECT pg_try_advisory_xact_lock(hashtext(\(bind: "billing:" + org.uuidString))) AS billing, pg_try_advisory_xact_lock(hashtext('job:billing-reconcile')) AS scheduler").first()
+                    XCTAssertEqual(try row?.decode(column: "billing", as: Bool.self), true)
+                    XCTAssertEqual(try row?.decode(column: "scheduler", as: Bool.self), true)
+                    let unlocked = try await sql.raw("SELECT id FROM billing_payment_attempts WHERE organization_id = \(bind: org) FOR UPDATE SKIP LOCKED").all()
+                    XCTAssertEqual(unlocked.count, 1, "Provider I/O must not hold the payment row lock")
+                }
+            }
+            try await Self.reconcile(app)
+            let orders = await fake.orders, lookups = await fake.lookups
+            XCTAssertEqual(orders.count, 1)
+            XCTAssertEqual(lookups, orders)
+            let payment = try await BillingPaymentAttempt.query(on: app.db).filter(\.$organization.$id == org).first()
+            XCTAssertEqual(payment?.completed, true)
         }
     }
 }
