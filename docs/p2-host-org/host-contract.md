@@ -62,7 +62,7 @@ locale 정규화는 공개·사용자·운영자의 HTML 페이지에만 적용�
 
 기존 패스키·세션을 새 host의 세션으로 복사하지 않는다. 새 console에서 비밀번호·허용된 SSO·검증된 복구로 재인증한 뒤 새 RP 키를 등록한다. 대체 인증이 없는 계정은 검증된 이관·복구 수단을 갖추기 전 전환 대상에 넣지 않는다. 필요한 이관 교환은 #583에서 주체·브라우저·목적 host에 묶인 단일 사용 거래로 설계하고, session token·원본 credential을 query에 넣지 않는다.
 
-기존 키는 새 키 등록의 서버 성공과 재로그인 성공을 확인하기 전 지우지 않는다. 취소·브라우저 미지원·오프라인·분실·메일 실패는 기존 app 복구 경로로 돌아갈 수 있어야 한다. 서버가 새 키를 저장하지 못했는데 UI만 등록 완료로 표시해서는 안 된다. 운영자 콘솔의 RP·세션·복구는 별도다.
+기존 키는 새 키 등록의 서버 성공과 재로그인 성공을 확인하기 전 지우지 않는다. 취소·브라우저 미지원·오프라인·분실·메일 실패는 기존 app 복구 경로로 돌아갈 수 있어야 한다. 서버가 새 키를 저장하지 못했는데 UI만 등록 완료로 표시해서는 안 된다. 운영자 콘솔의 RP·세션·복구는 별도다. 이메일 인증 메일과 비밀번호 재설정 메일은 v0.15.0부터 v0.19.8까지 발송되지 않았다. `e5caa64`에서 고쳤지만 2026-12-25 현재 배포하지 않았다. 운영 수신은 확인하지 않았다.
 
 현재 SAML entity ID는 `REGISTRY_BASE_URL`이고 ACS는 `APP_ORIGIN`에서 만든다(`SAMLController.swift:8-14`). console 이관으로 ACS가 바뀌어도 entity ID와 Registry base를 임의로 바꾸지 않는다.
 
@@ -121,12 +121,12 @@ OIDC는 거래 생성 시의 조직·설정 revision·origin·redirect URI·브�
 | P2-A-OBS-HTTP | 13개 무인증 HEAD, TLS 검사·상태·안전한 Location | curl 8.23.0, 자동13조회. redirect를 따라가지 않은 1-hop 관찰 |
 | P2-A-OBS-INVITE-ANONYMOUS | 합성 fragment의 기존 app invite→login, next=같은 locale invite·fragment 유지 | Playwright MCP 격리 context에서 관찰. 상태 변경 요청 차단, 제출0 |
 | P2-A-OBS-RECOVERY | reset/verify의 합성 fragment 제거·capability 이후 명시적 확인 UI | 실제 운영의 읽기 전용 관찰. 메일 발송·token 확인 POST·계정 변경은 미실행 |
-| P2-A-HOST-01 | 공개·별칭·console·admin·old app·registry·artifact × path × method·Origin·오류 | 이 문서의 목표 계약. #582/#583/#587에서 격리 fixture 실행 필요 |
+| P2-A-HOST-01 | 공개·별칭·console·admin·old app·registry·artifact × path × method·Origin·오류 | 이 문서의 목표 계약. 격리 실행은 [수용 원장](../p4-validation/acceptance-ledger.md#587-호스트-시험-id)에 있다. console·admin 호스트의 운영 확인은 남아 있다 |
 | P2-A-FRAGMENT-01 | locale/query/fragment·로그·Referrer·뒤로가기·외부 next·encoded/중복/긴 입력 | #583/#587. 합성 값만 사용, 실제 capability를 로그에 남기지 않음 |
 | P2-A-PASSKEY-01 | old/new RP, 새 키 등록·재로그인·취소·실패·유일 키 계정 복구 | #583/#587. 현재 relatedOrigins=true는 capability 관찰만이며 이관 성공 증거가 아님 |
 | P2-A-SSO-01 | old/new OIDC/SAML 거래·binding·revision·만료·재사용·ACS·장애·안전한 복귀 | #583/#587. provider 등록과 실제 IdP 검증 별도 |
 | P2-A-BILLING-01 | old/new provider 복귀·org/customer/owner binding·자격 query 제거·중복 승인/청구 거부·불명확한 외부 결과의 복귀 | #585/#587. 실제 결제는 승인된 #124 자원만 사용하며 단순 host 변경으로 재시도하지 않음 |
-| P2-A-AUTHZ-01 | 두 조직·복수 Team·리소스·owner/admin/member·좁은 token·권한 회수·마지막 owner | #584/#586/#585/#587의 서버·DB 격리 실행 필요 |
+| P2-A-AUTHZ-01 | 두 조직·복수 Team·리소스·owner/admin/member·좁은 token·권한 회수·마지막 owner | 격리 실행은 [수용 원장](../p4-validation/acceptance-ledger.md#587-호스트-시험-id)의 고위험 조합 표에 있다. 표의 미확인 칸은 남아 있다 |
 | P2-A-INVARIANT-01 | registry/artifact의 Host/path/서명 query·checksum·Range·SwiftPM 동작 불변 | 코드 해시 기준 보존. #587/#599에서 실행 회귀 필요 |
 
 현재 관찰은 개발 코드 SHA의 운영 배포를 입증하지 않는다. 기준 SHA의 기존 CI9개 job 성공은 기존 구현의 기준선이며 신규 호스트 전환 테스트로 세지 않는다. 세부 관찰 원장 `581-host-observation.json`, `581-browser-journeys.json`과 격리 context 회수 기록은 로컬 실행 원장에 보존하고 GitHub #581에 요약한다. 초기 UI 로딩 관찰과 capability 응답을 기다린 최종 관찰도 구분한다.

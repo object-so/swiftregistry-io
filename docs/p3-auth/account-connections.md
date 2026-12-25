@@ -219,7 +219,7 @@ revert는 challenge 행을 보존하지만 context 값은 삭제한다. 새 목�
 | 연결 충돌 | 자동 | `?connection=conflict` | 충돌 안내 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
 | 세션 회수 | 자동 | `account` 401 | 계정 화면과 입력값 폐기 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
 
-거부 상태 네 행은 `d23ce86`의 [웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)에서도 12건이 통과했다. 나머지 행은 새 시험이다. 2026-12-25에 `70b56d7` 위의 커밋 전 작업 트리에서 실행했고 마지막 전체 실행에서 모두 통과했다. 이 변경을 담은 커밋의 CI는 대기 중이며 결과는 미확인이다. 도구 버전과 판정 항목은 [수용 원장](../p4-validation/acceptance-ledger.md#화면-시험의-실행-조건)에 있다. 수동 확인은 이 기록에 없다.
+거부 상태 네 행은 `d23ce86`의 [웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)에서도 12건이 통과했다. 나머지 행은 새 시험이다. 2026-12-25에 `70b56d7` 위의 커밋 전 작업 트리에서 실행했고 마지막 전체 실행에서 모두 통과했다. 이 시험은 `b5489cb`로 커밋했고 [`c452590` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서도 모두 통과했다. 도구 버전과 판정 항목은 [수용 원장](../p4-validation/acceptance-ledger.md#화면-시험의-실행-조건)에 있다. 수동 확인은 이 기록에 없다.
 
 제거 거부 화면과 추가 인증 단계의 나란한 두 버튼은 `AccountMethods.tsx`에서 간격을 넣었다. 두 간격을 하나씩 빼고 실행하면 이 시험 12건이 모두 실패한다.
 
@@ -804,6 +804,6 @@ API 계약의 계정 쓰기 19개에 필수 헤더, 읽기 2개에 선택 헤더
 
 수정 후 같은 늦은 로그인 응답을 실제 Next 웹·Swift API·일회용 PostgreSQL에서 다시 전달했다. A가 표시된 채 세션이 B로 바뀐 상태에서 저장 요청은 표시한 A UUID를 전달했고 401로 거부됐다. 독립 API 조회에서 A와 B의 이름 모두 원래 값으로 유지됐다. 결과 JSON과 전후 PNG 2개 및 SHA-256은 로컬 실행 근거에 보존했다. 원래 실패 재현 자료는 그대로 남겼다.
 
-인증 회귀는 XCTest 183개 실행·1개 skip·0실패와 Swift Testing 10개 통과였다. skip된 Mailpit 전달 검사는 별도 활성화해 1개 실행·0실패로 확인했다. 메일의 저장된 링크 첫 소비와 재사용 거부를 검증했으며 외부 실제 메일 전달을 뜻하지 않는다. Linux 제품 바이너리 빌드와 최신 웹 lint/build도 통과했다. 저장소 E2E와 최신 통합 SHA의 필수 CI, 운영 승급·배포는 별도 수용 조건으로 남는다.
+인증 회귀는 XCTest 183개 실행·1개 skip·0실패와 Swift Testing 10개 통과였다. skip된 Mailpit 전달 검사는 별도 활성화해 1개 실행·0실패로 확인했다. 메일의 저장된 링크 첫 소비와 재사용 거부를 검증했으며 외부 실제 메일 전달을 뜻하지 않는다. 이 검사는 발송 함수를 직접 호출하므로 메일 요청 접수부터 발송까지의 근거도 아니다. 이메일 인증 메일과 비밀번호 재설정 메일은 v0.15.0부터 v0.19.8까지 발송되지 않았다. 소스와 격리 실행으로 확인했으며 운영에서는 측정하지 않았다. `e5caa64`에서 고쳤지만 2026-12-25 현재 배포하지 않았다. Linux 제품 바이너리 빌드와 최신 웹 lint/build도 통과했다. 저장소 E2E와 최신 통합 SHA의 필수 CI, 운영 승급·배포는 별도 수용 조건으로 남는다.
 
 최신 `account-methods.spec.ts`와 `account-team.spec.ts`의 저장소 Playwright E2E는 24개 통과·실패 0·skip 0·flaky 0이었다. 실제 API 경합 실증과 구분되는 mock API 회귀이며 전체 E2E를 대신하지 않는다. 최신 통합 SHA의 필수 CI와 운영 승급·배포는 아직 완료되지 않았다.

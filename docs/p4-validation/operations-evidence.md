@@ -10,7 +10,7 @@
 | 백업·복원 | [복원 절차](../operations/disaster-recovery.md)와 `scripts/restore-drill.sh`가 있다. [#124](https://github.com/object-so/swiftregistry-io/issues/124)는 열려 있다. | 백업과 격리 대상을 확인한 뒤 실제 복원한다. 원본 보존, 무결성, 역할·키, 시간이 일치하는지 검증한다. RPO와 RTO는 운영 책임자가 정한다. |
 | 검색 성능 | `SearchDBTests.testSearchPerformanceExplainAndP95`는 `RUN_DB_INTEGRATION_TESTS=1`, `RUN_SEARCH_PERF=1` 및 전용 PostgreSQL을 요구한다. v0.18.2 CI에서 이 테스트는 skip됐다. | 패키지 10,000개와 버전 100,000개의 기존 시험으로 기준값을 얻는다. 운영 성능 판정은 부하·동시성·장비·캐시 조건과 임계값을 정한 뒤 다시 수행한다. |
 | Enterprise·SCIM | [서명된 v0.19.1의 독립 Enterprise Compose 설치](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7482474604)에서 이미지 digest, 초기 기동, 결제 비활성, 스모크 26건을 검증했다. | 승인된 Enterprise 게이트웨이의 외부 요청 통제와 실제 IdP 권한 회수·SCIM 수명 주기는 남아 있다. [호스트 전환](https://github.com/object-so/swiftregistry-io/issues/587) |
-| 격리·복원 | [#595 HTTP 시험](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7266338462)은 목록 제외, 상세·manifest·ZIP 차단 및 복원을 확인했다. | [운영 런북](../operations/runbook.md)에 따라 중간 캐시, 새 SwiftPM 캐시, 서명 URL 만료와 기존 사본 범위를 시험한다. |
+| 격리·복원 | [#595 HTTP 시험](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7266338462)은 목록 제외, 상세·manifest·ZIP 차단 및 복원을 확인했다. | 중간 캐시, 새 SwiftPM 캐시, 서명 URL 만료와 기존 사본은 `scripts/test-release-quarantine.py`가 격리 환경에서 확인했다([수용 원장](acceptance-ledger.md#598-605-606-607-시험-id)의 `SR-OPS-606-QUARANTINE-CACHE-WT-03`). 운영 Caddy와 CDN, 자체 TTL을 쓰는 캐시는 미확인이다. |
 
 측정 기록에는 커밋, 날짜, 도구와 데이터 버전, 동시성, 캐시 상태, 실행·실패·skip 수, 자원 회수 결과를 남긴다. 운영 설정과 데이터가 바뀌거나 승인된 정책이 달라지면 해당 시험을 다시 실행한다.
 

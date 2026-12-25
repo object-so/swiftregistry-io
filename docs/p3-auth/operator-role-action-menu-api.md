@@ -2,7 +2,7 @@
 
 최초 조사 기준 코드(아래 행 번호는 최초 조사 당시 기준): `23c27ff`(v0.19.5 태그). 서버 인가 소스와 운영자 화면 소스의 마지막 변경 커밋은 `96af531`(2026-12-08)이다. 담당은 [#593](https://github.com/object-so/swiftregistry-io/issues/593)과 [#594](https://github.com/object-so/swiftregistry-io/issues/594)이다. 동작별 허용 역할의 정본은 [운영자 인가](operator-authorization.md)이고, 화면 계약은 [운영자 콘솔 화면 계약](operator-console.md)이다. 호스트와 인증 수단의 조합은 [호스트·인증 수단·조직·역할 조합표](../p2-host-org/host-auth-org-role-matrix.md)가 다룬다.
 
-이 문서는 2026-12-19에 소스와 이슈 코멘트를 읽어 작성했고, 4절의 결함은 같은 날 반증 관점에서 다시 검증한 결과이다. 빌드, 테스트, 브라우저 실행은 하지 않았다. 검토 주기, 담당자, 감사 보존 기간과 같은 정책 확정은 범위 밖이므로 5절에 결정 대기 항목으로만 적었다.
+이 문서는 2026-12-19에 소스와 이슈 코멘트를 읽어 작성했고, 4절의 결함은 같은 날 반증 관점에서 다시 검증한 결과이다. 최초 작성 때는 빌드, 테스트, 브라우저 실행을 하지 않았다. 1.2절의 마지막 열에는 2026-12-25의 시험 결과를 더했다. "이슈 본문의 상태"는 이슈의 체크 표시를 그대로 옮긴 값이다. 검토 주기, 담당자, 감사 보존 기간과 같은 정책 확정은 범위 밖이므로 5절에 결정 대기 항목으로만 적었다.
 
 ## 1. 수용 기준과 기존 근거
 
@@ -24,12 +24,12 @@
 | --- | --- | --- | --- |
 | 화면별 목적, 데이터 출처, API logical ID, 필요 role/action, 상태, 직접 URL을 표로 만든다. | 완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절에서 같은 표를 현재 코드의 파일:줄로 다시 대조했다. |
 | 10개 메뉴 각 예시 화면의 표, 필터, 상세, 빈 상태를 제공한다. | 미완료 | [시안·제품 대응 및 감소 모션](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268080653) | 제품 쪽 구현 여부만 3절에 적었다. 시안 원본은 열지 않았다. |
-| 미구현 서버 작업은 버튼을 활성화하지 않으며 시안 예시 데이터임을 명시한다. | 미완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절 (c)열에 코드 근거를 붙였다. 제품에는 미구현 동작을 비활성 상태로 보여 주는 버튼이 없고, 미구현 메뉴는 렌더링 자체가 없다. 구현된 동작의 버튼은 입력이 유효하지 않을 때만 비활성이 된다. |
-| Object DS, 커스텀 드롭다운, 감소 모션, 3언어, 390 폭 표 간격을 검증한다. | 미완료 | [main 감사 표·모바일 메뉴 검증](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7506312439) | 범위 밖이다. |
+| 미구현 서버 작업은 버튼을 활성화하지 않으며 시안 예시 데이터임을 명시한다. | 충족(확인한 범위) | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절 (c)열에 코드 근거를 붙였다. 제품에는 미구현 동작을 비활성 상태로 보여 주는 버튼이 없고, 미구현 메뉴는 렌더링 자체가 없다. 구현된 동작의 버튼은 입력이 유효하지 않을 때만 비활성이 된다. 2026-12-25에 최종 시안의 미연결 버튼 네 개를 60건으로 눌렀을 때 네트워크 요청은 0건이고 열린 대화 상자마다 예시 자료 표시가 있었다([수용 원장](../p4-validation/acceptance-ledger.md#598-605-606-607-시험-id)의 `SR-OPERATOR-594-WT-DEMO-01`). 확인한 범위에서는 기준을 충족한다. |
+| Object DS, 커스텀 드롭다운, 감소 모션, 3언어, 390 폭 표 간격을 검증한다. | 미완료 | [main 감사 표·모바일 메뉴 검증](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7506312439), `web/e2e/operator.spec.ts`의 `mock operator screens {언어} {테마} {크기}` | 3언어, 2테마, 390과 1280 폭의 12건이 감소 모션 설정으로 [`c452590` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서 통과했다. 제목, 가로 넘침, 역할 드롭다운의 키보드와 포커스를 판정한다. 응답은 모의 API다. 운영자 호스트의 실제 화면은 미확인이다. |
 | 메뉴 숨김·disabled 이유와 직접 API deny를 별도로 검증한다. | 완료 | [UI·서버 독립 검증](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7457733522) | 추가 사항이 없다. |
-| 각 메뉴의 API/action과 담당 이슈를 P3 신규, P2 재사용, P4 선행, 읽기 전용, 미구현으로 분류한다. | 미완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883)의 "허용 및 담당" 열 | 3절의 "분류" 열이 이 기준의 초안이다. |
+| 각 메뉴의 API/action과 담당 이슈를 P3 신규, P2 재사용, P4 선행, 읽기 전용, 미구현으로 분류한다. | 미완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883)의 "허용 및 담당" 열 | 3절의 "분류" 열이 이 기준의 초안이다. 결제 업무의 수용은 [#585](https://github.com/object-so/swiftregistry-io/issues/585), 격리 업무의 수용은 [#606](https://github.com/object-so/swiftregistry-io/issues/606)에 남아 있다. |
 | 감사 보존, 접근, 검색, export, 폐기 정책과 결정 책임을 정한다. | 미완료 | [런북 초안 14행](operator-access-review-runbook.md) | 범위 밖이다. 5절 P1에 화면 노출과 정책 미정의 충돌만 적었다. |
-| 민감 작업 결과는 처리 중, 완료, 거부, 확인 필요를 구분하고 상태 조회, 상관 ID, 재시도, 담당 역할 안내를 제공한다. | 미완료 | [결제·감사·격리 화면 근거의 교차 연결](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268039109) | 3절 (d)열과 4절 C1, C2에 현재 코드의 상태 표시와 빈틈을 적었다. |
+| 민감 작업 결과는 처리 중, 완료, 거부, 확인 필요를 구분하고 상태 조회, 상관 ID, 재시도, 담당 역할 안내를 제공한다. | 미완료 | [결제·감사·격리 화면 근거의 교차 연결](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268039109) | 3절 (d)열과 4절 C1, C2에 조사 당시 코드의 상태 표시와 빈틈을 적었다. `f298af3`의 `mock operator screens` 시험이 완료, 거부(404, 409), 결과 미확정(503) 문구와 취소 작업 ID를 판정하고 [`c452590` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서 통과했다. 운영자 호스트의 실제 화면은 미확인이다. |
 
 ## 2. #593 역할×동작 표
 
