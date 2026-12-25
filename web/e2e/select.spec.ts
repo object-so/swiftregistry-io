@@ -1,19 +1,18 @@
 import { test, expect } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import type { ViteDevServer } from "vite";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 // One execution-owned fixture server; all cases still receive fresh browser contexts.
 test.describe.configure({ mode: "default" });
 let server: ViteDevServer;
 let origin: string;
-let cache: string;
 test.beforeAll(async () => {
   const { createServer } = await import("vite");
   const web = fileURLToPath(new URL("..", import.meta.url));
-  await mkdir(resolve(web, "../.agent"), { recursive: true });
-  cache = await mkdtemp(resolve(web, "../.agent/573-vite-"));
+  // The run directory is removed on every exit, also when this hook fails.
+  const cache = await mkdtemp(resolve(process.env.E2E_RUN_DIR!, "vite-"));
   server = await createServer({ configFile: fileURLToPath(new URL("../vitest.config.ts", import.meta.url)), cacheDir: cache, root: fileURLToPath(new URL("./select-fixture", import.meta.url)),
     publicDir: web + "/public", css: { postcss: web },
     server: { host: "127.0.0.1", port: 0, fs: { allow: [web, cache] } } });
@@ -22,7 +21,7 @@ test.beforeAll(async () => {
   if (!address || typeof address === "string") throw new Error("Fixture server has no owned port");
   origin = `http://127.0.0.1:${address.port}`;
 });
-test.afterAll(async () => { await server?.close(); if (cache) await rm(cache, { recursive: true }); });
+test.afterAll(async () => { await server?.close(); });
 
 for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) for (const width of [390, 768, 1280, 640]) {
   test(`${locale} ${theme} ${width}: keyboard, scroll, form reset and viewport`, async ({ browser }, info) => {

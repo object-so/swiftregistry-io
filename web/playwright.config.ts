@@ -1,3 +1,6 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 // E2E 수용 테스트(#70). 백엔드(Vapor) 없이 결정적으로 실행된다 — auth(login/logout/me)는
@@ -12,6 +15,16 @@ const PORT = Number(process.env.E2E_PORT ?? 3100);
 const baseURL = `http://127.0.0.1:${PORT}`;
 const API_PORT = Number(process.env.E2E_API_PORT ?? 3101);
 const apiInternalUrl = `http://127.0.0.1:${API_PORT}`;
+
+// 웹 서버, 모의 API, 브라우저 프로필은 이 실행의 E2E_RUN_DIR을 물려받는다(#607). 워커는 이 설정을 다시 읽으므로 주 프로세스만 만든다.
+if (!process.env.TEST_WORKER_INDEX) {
+  const run = `${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? process.pid}`;
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), `sr-e2e-${run}-`));
+  process.env.E2E_RUN_DIR = process.env.TMPDIR = directory;
+  process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
+  // Playwright는 SIGINT에서만 웹 서버를 정리한다. 다른 종료 신호도 같은 경로로 보낸다.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.kill(process.pid, "SIGINT"));
+}
 
 export default defineConfig({
   testDir: "./e2e",
