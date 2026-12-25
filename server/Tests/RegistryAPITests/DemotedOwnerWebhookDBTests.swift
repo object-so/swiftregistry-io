@@ -43,8 +43,7 @@ final class DemotedOwnerWebhookDBTests: OperatorDBTestCase {
             let change = try await FluentOrgStore(database: app.db).changeRole(org: org, caller: remaining.id,
                 targetUserID: former.id, newRole: .member)
             XCTAssertTrue(change.changed)
-            try await app.test(.GET, path + "/payments", headers: former.headers,
-                afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+            try await Self.assertDenied(app, .GET, path + "/payments", headers: former.headers)
             let requests = try await app.db.transaction { tx in
                 let sql = try XCTUnwrap(tx as? any SQLDatabase)
                 try await sql.raw("SET LOCAL statement_timeout = '15000ms'").run()
@@ -63,15 +62,9 @@ final class DemotedOwnerWebhookDBTests: OperatorDBTestCase {
             try await Self.deliver(replay, to: app)
 
             for suffix in ["", "/payments"] {
-                try await app.test(.GET, path + suffix, headers: former.headers, afterResponse: { res async in
-                    XCTAssertEqual(res.status, .notFound)
-                    XCTAssertFalse(res.body.string.contains("amountWon"))
-                    XCTAssertFalse(res.body.string.contains("currentPeriodEnd"))
-                    XCTAssertFalse(res.body.string.contains(subscription.customerKey))
-                })
+                try await Self.assertDenied(app, .GET, path + suffix, headers: former.headers, hiding: subscription.customerKey)
             }
-            try await app.test(.POST, path + "/cancel", headers: former.headers,
-                afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+            try await Self.assertDenied(app, .POST, path + "/cancel", headers: former.headers)
             try await app.test(.GET, path + "/payments", headers: remaining.headers, afterResponse: { res async throws in
                 XCTAssertEqual(res.status, .ok)
                 let rows = try res.content.decode([BillingController.PaymentHistoryEntry].self)
@@ -95,7 +88,69 @@ final class DemotedOwnerWebhookDBTests: OperatorDBTestCase {
         }
     }
 
-    private static func owner(_ app: Application, org: UUID, tokens: TokenHasher) async throws -> (id: UUID, headers: HTTPHeaders) {
+    func testDemotedOwnerResponsesStayPrivateOnEveryOrganizationRoute() async throws {
+        try await withDB(includeReleases: true) { app in
+            let tokens = try TokenHasher(pepper: "billing-session-fixture")
+            app.tokenHasher = tokens
+            configureSessionStore(app)
+            configureAuditLog(app)
+            configurePublishStore(app)
+            configureTokenStore(app)
+            configureOrgStore(app)
+            configureMirrorStore(app)
+            configureJFrogStore(app)
+            configureSigningStore(app)
+            app.tossClient = LookupClient(lookup: .success(nil))
+            RegistryRouting.installProblemRenderer(app)
+            try routes(app)
+            let organization = try Organization(name: "Private routes", slug: "private-routes")
+            try await organization.create(on: app.db)
+            let org = try organization.requireID()
+            let former = try await Self.owner(app, org: org, tokens: tokens)
+            let remaining = try await Self.owner(app, org: org, tokens: tokens)
+            _ = try await FluentOrgStore(database: app.db).changeRole(org: org, caller: remaining.id,
+                targetUserID: former.id, newRole: .member)
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertGreaterThan(audits, 0)
+            var readable: Set<String> = []
+            for route in app.routes.all where route.path.map(\.description).starts(with: ["api", "orgs", ":id"]) {
+                let path = route.path.enumerated().map { index, part in
+                    index == 2 ? org.uuidString : part.description.hasPrefix(":") ? UUID().uuidString : part.description
+                }.joined(separator: "/")
+                let label = "\(route.method) \(route.path.string)"
+                let response = try await app.sendRequest(route.method, path, headers: former.headers, body: .init(string: "{}"))
+                XCTAssertLessThan(response.status.code, 500, label)
+                if response.status.code < 300 { readable.insert(label) }
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store", label)
+                XCTAssertTrue(response.headers[.setCookie].isEmpty, label)
+            }
+            // The role matrix (B10) and the store disagree about a member reading mirrors, so this test does not pin that route.
+            readable.remove("GET api/orgs/:id/mirrors")
+            XCTAssertEqual(readable, Set(["analytics", "integrations/jfrog", "notifications", "packages", "scopes",
+                                          "signing/certificates", "signing/trust-roots"].map { "GET api/orgs/:id/" + $0 }))
+            let after = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(after, audits)
+        }
+    }
+
+    private static func assertDenied(_ app: Application, _ method: HTTPMethod, _ path: String, headers: HTTPHeaders,
+                                     hiding secret: String? = nil) async throws {
+        // The committed role change is already audited, so the query is known to see audit rows.
+        let audits = try await AuditEvent.query(on: app.db).count()
+        XCTAssertGreaterThan(audits, 0)
+        try await app.test(method, path, headers: headers, afterResponse: { res async in
+            XCTAssertEqual(res.status, .notFound)
+            XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            XCTAssertTrue(res.headers[.setCookie].isEmpty)
+            XCTAssertFalse(res.body.string.contains("amountWon"))
+            XCTAssertFalse(res.body.string.contains("currentPeriodEnd"))
+            if let secret { XCTAssertFalse(res.body.string.contains(secret)) }
+        })
+        let after = try await AuditEvent.query(on: app.db).count()
+        XCTAssertEqual(after, audits, path)
+    }
+
+    static func owner(_ app: Application, org: UUID, tokens: TokenHasher) async throws -> (id: UUID, headers: HTTPHeaders) {
         let user = User(email: "\(UUID())@example.invalid", name: "Owner")
         try await user.create(on: app.db)
         let id = try user.requireID()

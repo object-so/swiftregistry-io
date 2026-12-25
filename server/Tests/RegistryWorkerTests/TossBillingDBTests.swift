@@ -1368,6 +1368,54 @@ extension TossBillingDBTests {
         }
     }
 
+    func testLegacyHostNeverChargesAndTheNewHostPreparesAgain() async throws {
+        try await withDB { app, org, fake in
+            let origins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!,
+                legacy: URL(string: "https://app.fixture.invalid")!, legacyUntil: Date().addingTimeInterval(300))
+            app.middleware.use(LegacyDashboardMiddleware(origins: origins), at: .beginning)
+            RegistryRouting.installProblemRenderer(app)
+            let old = try await self.preparedConfirmation(app, org: org, fake: fake).requireID().uuidString
+            let key = try await self.customer(app, org: org), path = "api/orgs/\(org)/billing"
+            func send(_ host: String, _ method: HTTPMethod, _ suffix: String, _ body: [String: String] = [:], expect status: HTTPStatus) async throws -> Data {
+                let response = try await app.sendRequest(method, path + suffix, beforeRequest: { req async throws in
+                    Self.session(&req)
+                    req.headers.replaceOrAdd(name: .host, value: host)
+                    if method == .POST { try req.content.encode(body, as: .json) }
+                })
+                XCTAssertEqual(response.status, status, "\(host) \(method) \(suffix)")
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
+                XCTAssertTrue(response.headers[.setCookie].isEmpty)
+                return Data(response.body.readableBytesView)
+            }
+            func assertLegacyChangesNothing(confirmation: String) async throws {
+                let before = try await Self.billingRecords(app, org: org), calls = await fake.callCounts
+                let audits = try await AuditEvent.query(on: app.db).count()
+                XCTAssertGreaterThan(audits, 0)
+                let authorization = ["authKey": "synthetic-legacy-auth", "customerKey": key]
+                // The authorize POST passes the host boundary and must fail closed in the real handler.
+                for (method, suffix, body) in [(HTTPMethod.GET, "", [:]), (.GET, "/confirmations/" + confirmation, [:]), (.POST, "/authorize", authorization),
+                                               (.POST, "/prepare", authorization), (.POST, "/confirm", ["confirmationID": confirmation])] {
+                    _ = try await send("app.fixture.invalid", method, suffix, body, expect: .conflict)
+                }
+                let after = try await Self.billingRecords(app, org: org), callsAfter = await fake.callCounts
+                let auditsAfter = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(after, before); XCTAssertEqual(callsAfter, calls); XCTAssertEqual(auditsAfter, audits)
+            }
+            try await assertLegacyChangesNothing(confirmation: old)
+            let prepared = try await send("console.fixture.invalid", .POST, "/prepare",
+                ["authKey": "synthetic-console-auth", "customerKey": key], expect: .ok)
+            let fresh = try JSONDecoder().decode(ConfirmationRequest.self, from: prepared).confirmationID.uuidString
+            XCTAssertNotEqual(fresh, old)
+            let unpaid = await fake.orders
+            XCTAssertTrue(unpaid.isEmpty)
+            _ = try await send("console.fixture.invalid", .POST, "/confirm", ["confirmationID": fresh], expect: .ok)
+            // A client whose resolver still returns the legacy edge cannot repeat the settled payment.
+            try await assertLegacyChangesNothing(confirmation: fresh)
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 1)
+        }
+    }
+
     func testPreparationEndpointReturnsConfirmationWithoutAutomaticCharge() async throws {
         try await withDB { app, org, fake in
             let key = try await self.customer(app, org: org)

@@ -209,6 +209,47 @@ final class OperatorPaymentRouteDBTests: OperatorDBTestCase {
         }
     }
 
+    func testCustomerSessionCannotReachOperatorPaymentRoutes() async throws {
+        try await withDB(includeReleases: true) { app in
+            let (tokens, origin) = try self.installOperatorRoutes(app)
+            let fixture = PaymentFixture()
+            let attempt = try await fixture.seed(app)
+            let operation = try await fixture.pending(app, attempt: attempt, actor: UUID())
+            app.tossClient = fixture.client()
+            let organization = try await Organization.query(on: app.db).first()
+            let org = try XCTUnwrap(organization).requireID()
+            let customer = try await DemotedOwnerWebhookDBTests.owner(app, org: org, tokens: tokens)
+            let session = try XCTUnwrap(customer.headers.cookie?[SessionCookie.name]?.string)
+            var customerCSRF = customer.headers
+            customerCSRF.replaceOrAdd(name: .host, value: origin.authority)
+            customerCSRF.replaceOrAdd(name: "Origin", value: origin.origin)
+            // Valid operator CSRF proves that the session check, not the CSRF check, rejects the customer credential.
+            var operatorCSRF = self.operatorHeaders(tokens, origin: origin)
+            operatorCSRF.replaceOrAdd(name: "Cookie", value: "\(operatorCSRF.first(name: "Cookie")!); \(SessionCookie.name)=\(session)")
+            let moved = self.operatorHeaders(tokens, origin: origin, session: session, actorID: customer.id)
+            let audits = try await OperatorAuditEvent.query(on: app.db).count()
+            for (path, body) in [("payment", ["attemptID": attempt.uuidString]), ("payment/reconcile", ["operationID": operation.uuidString])] {
+                for (headers, status) in [(customerCSRF, HTTPStatus.forbidden), (operatorCSRF, .unauthorized), (moved, .unauthorized)] {
+                    try await app.test(.POST, "api/operator/auth/" + path, headers: headers, beforeRequest: { try $0.content.encode(body) },
+                        afterResponse: { res async in
+                            XCTAssertEqual(res.status, status, path)
+                            XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+                            XCTAssertTrue(res.headers[.setCookie].isEmpty)
+                            XCTAssertFalse(res.body.string.contains("amountWon"))
+                        })
+                }
+            }
+            let after = try await OperatorAuditEvent.query(on: app.db).count()
+            XCTAssertEqual(after, audits)
+            let lookups = await fixture.calls.lookups, submissions = await fixture.calls.submissions
+            XCTAssertEqual(lookups, 0); XCTAssertEqual(submissions, 0)
+            let saved = try await BillingPaymentAttempt.find(attempt, on: app.db)
+            XCTAssertEqual(saved?.balanceWon, 900); XCTAssertEqual(saved?.reconciliationPending, false)
+            let pending = try await OperatorPaymentCancellation.find(operation, on: app.db)
+            XCTAssertNil(try XCTUnwrap(pending).completedAt)
+        }
+    }
+
     func testUnappliedCancellationStaysPendingAndBlocksASecondOperation() async throws {
         try await withDB(includeReleases: true) { app in
             let fixture = PaymentFixture()

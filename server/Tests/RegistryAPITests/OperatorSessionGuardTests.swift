@@ -81,7 +81,11 @@ final class OperatorSessionGuardTests: XCTestCase {
             })
             try await app.test(.GET, "api/operator/auth/me", headers: [
                 "Host": origin.authority, "Cookie": "swr_session=customer-session",
-            ], afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            ], afterResponse: { response async in
+                XCTAssertEqual(response.status, .unauthorized)
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
+                XCTAssertTrue(response.headers[.setCookie].isEmpty)
+            })
             try await app.test(.POST, "api/operator/auth/passkey/options", headers: [
                 "Host": origin.authority, "Origin": origin.origin, "Content-Type": "application/json",
             ], afterResponse: { response async in XCTAssertEqual(response.status, .forbidden) })

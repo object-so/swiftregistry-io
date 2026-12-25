@@ -187,6 +187,7 @@ final class SSODBTests: XCTestCase {
                     req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
                 }, afterResponse: { res async throws in
                     XCTAssertEqual(res.status, status)
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                     if status == .seeOther { XCTAssertEqual(res.headers.first(name: .location), "/en/dashboard") }
                     else {
                         XCTAssertNil(res.headers.first(name: .location))
@@ -195,6 +196,9 @@ final class SSODBTests: XCTestCase {
                 })
                 let sessions = try await Session.query(on: app.db).count()
                 XCTAssertEqual(sessions, status == .seeOther ? 1 : 0)
+                // The rejected host leaves no audit row. The accepted callback proves that the query sees audit rows.
+                let audits = try await AuditEvent.query(on: app.db).all().map(\.action).sorted()
+                XCTAssertEqual(audits, status == .seeOther ? ["auth.login.succeeded", "sso.jit.created", "sso.login.succeeded"] : [])
             }
         }
     }
@@ -260,7 +264,12 @@ final class SSODBTests: XCTestCase {
             self.stub(app)
             let (row, state) = try await self.attempt(app, org: org)
             row.expiresAt = Date(timeIntervalSince1970: 0); try await row.update(on: app.db)
-            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            })
+            let audits = try await AuditEvent.query(on: app.db).all().map(\.action)
+            XCTAssertEqual(audits, ["sso.login.denied_existing_account"], "Only the existing-account denial is audited")
             let count = try await Membership.query(on: app.db).filter(\.$user.$id == outsider.requireID()).count()
             XCTAssertEqual(count, 0)
         }
@@ -335,7 +344,13 @@ final class SSODBTests: XCTestCase {
             })
             let remainingSessions = try await Session.query(on: app.db).count()
             XCTAssertEqual(remainingSessions, 2)
-            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            let audits = try await AuditEvent.query(on: app.db).count()
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            })
+            let auditsAfterReplay = try await AuditEvent.query(on: app.db).count()
+            XCTAssertGreaterThan(audits, 0); XCTAssertEqual(auditsAfterReplay, audits)
         }
     }
     func testOtherOrganizationEnforcingSSOBlocksThisIdP() async throws {
