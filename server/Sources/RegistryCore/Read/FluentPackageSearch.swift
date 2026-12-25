@@ -185,7 +185,14 @@ private struct SearchPredicate: SQLExpression {
                         serializer.write(")")
                     }
                 }
-                if rank { serializer.write(")") }
+                if rank {
+                    serializer.write(")")
+                    // 유사도는 최댓값이 1이라 이름이 비슷한 패키지끼리 동점이 된다. 이름이 정확히 같으면 먼저 보여 준다.
+                    if field == nil || field == .name {
+                        serializer.write(" + CASE WHEN lower(p.name) = "); SQLBind(value.lowercased()).serialize(to: &serializer)
+                        serializer.write(" THEN 1.0 ELSE 0.0 END")
+                    }
+                }
             }
         }
         serializer.write(")")

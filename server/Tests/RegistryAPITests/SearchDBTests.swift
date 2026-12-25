@@ -126,6 +126,19 @@ final class SearchDBTests: XCTestCase {
             }
         }
     }
+    func testExactPackageNameRanksBeforePackagesThatOnlyShareTheScope() async throws {
+        try await withDB { app, org, _ in
+            for name in ["example-client", "example-server", "public-registry-smoke"] {
+                try await self.seed(app, org: org, scope: "registry-public-smoke", name: name)
+            }
+            for text in ["public-registry-smoke", "Public-Registry-Smoke", "name:public-registry-smoke"] {
+                let page = try await self.search(app, text)
+                XCTAssertEqual(page.results.first?.name, "public-registry-smoke", text)
+            }
+            let shared = try await self.search(app, "public-registry-smoke")
+            XCTAssertEqual(shared.total, 3)
+        }
+    }
     func testLatestNonYankedMetadataAndPurlVersion() async throws {
         try await withDB { app, org, _ in
             let versions: [String] = ["2.0.0", "10.0.0", "11.0.0-beta.2", "11.0.0-beta.10", "12.0.0"]
