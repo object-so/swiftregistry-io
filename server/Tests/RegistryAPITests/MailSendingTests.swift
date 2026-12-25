@@ -99,4 +99,53 @@ final class MailSendingTests: XCTestCase {
             throw error
         }
     }
+
+    /// 접수부터 발송까지 실제 SQL로 실행한다. 접수 경로는 응답이 항상 202라서 실패가 로그에만 남는다.
+    func testAdmissionIssuesAndSendsOneUsableLinkPerPurpose() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Mail admission PostgreSQL integration tests are not enabled.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            try await app.autoMigrate()
+            let user = User(email: "admission@example.test", name: "a", passwordHash: nil)
+            try await user.create(on: app.db)
+            let hasher = try TokenHasher(pepper: "mail-admission-fixture-pepper"), outbox = Outbox()
+            let database = app.db
+            let delivery = AccountActionDelivery(actions: .init(database: database), tokens: hasher,
+                                                 links: try AccountActionLinks(appOrigin: "https://app.example.test")) { await outbox.append($0) }
+            let worker = RecoveryAdmissionWorker(database: database, delivery: delivery, logger: app.logger)
+            // 같은 요청이 동시에, 또 재발송 간격 안에 다시 들어와도 용도마다 한 통만 보낸다.
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 { group.addTask { await worker.run(.passwordReset(email: "admission@example.test")) } }
+            }
+            await worker.run(.passwordReset(email: "admission@example.test"))
+            await worker.run(.emailVerification(userID: try user.requireID()))
+            await worker.run(.passwordReset(email: "unknown@example.test"))
+            let sent = await outbox.messages
+            XCTAssertEqual(sent.map(\.purpose), [.passwordReset, .emailVerification])
+            XCTAssertEqual(Set(sent.map(\.recipient)), ["admission@example.test"])
+            for message in sent {
+                let token = try XCTUnwrap(message.link.fragment?.split(separator: "=").last.map(String.init))
+                let stored = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hasher.hash(token)).first()
+                XCTAssertEqual(stored?.purpose, message.purpose)
+                XCTAssertNil(stored?.consumedAt)
+            }
+            try await app.autoRevert()
+            try await app.asyncShutdown()
+        } catch {
+            try? await app.autoRevert()
+            try? await app.asyncShutdown()
+            throw error
+        }
+    }
+}
+
+private actor Outbox {
+    private(set) var messages: [AccountActionMessage] = []
+    func append(_ message: AccountActionMessage) { messages.append(message) }
 }

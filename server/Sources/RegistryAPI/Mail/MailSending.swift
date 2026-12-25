@@ -115,15 +115,17 @@ struct RecoveryAdmissionWorker: Sendable {
                 purpose = .emailVerification
             }
             guard let user, let id = user.id else { return }
-            // 같은 사용자·용도의 검사와 발급을 직렬화한다(다중 인스턴스 포함). 동시 중복은 대기하지 않고 버린다. 발급 트랜잭션은 사용자 행 잠금만 쓰므로 충돌하지 않는다.
-            try await database.transaction { tx in
-                guard let sql = tx as? any SQLDatabase else { return }
+            // 같은 사용자·용도의 검사와 발급을 직렬화한다(다중 인스턴스 포함). 동시 중복은 대기하지 않고 버린다.
+            // 풀은 이벤트 루프당 연결이 하나이므로 검사와 발급은 잠금을 잡은 tx로만 하고, 메일은 커밋한 뒤 연결을 놓고 보낸다.
+            let issued: AccountActionDelivery.Issued? = try await database.transaction { tx in
+                guard let sql = tx as? any SQLDatabase else { return nil }
                 struct Locked: Decodable { let locked: Bool }
                 // 잠금이 이미 잡혀 있으면 같은 요청이 처리 중이므로 기다리지 않고 버린다(커넥션 적체 방지).
-                guard try await sql.raw("SELECT pg_try_advisory_xact_lock(hashtext(\(bind: "account-action:\(id.uuidString):\(purpose.rawValue)")) AS locked").first(decoding: Locked.self)?.locked == true else { return }
-                guard try await Self.allowsIssue(userID: id, purpose: purpose, on: database) else { return }
-                try await delivery.deliver(userID: id, email: user.email, purpose: purpose, locale: "ko")
+                guard try await sql.raw("SELECT pg_try_advisory_xact_lock(hashtext(\(bind: "account-action:\(id.uuidString):\(purpose.rawValue)"))) AS locked").first(decoding: Locked.self)?.locked == true else { return nil }
+                guard try await Self.allowsIssue(userID: id, purpose: purpose, on: tx) else { return nil }
+                return try await delivery.issue(userID: id, email: user.email, purpose: purpose, locale: "ko", using: .init(database: tx))
             }
+            if let issued { try await delivery.dispatch(issued) }
         } catch {
             logger.warning("계정 메일 발송 실패: \(String(describing: type(of: error)))")
         }

@@ -46,14 +46,28 @@ struct AccountActionDelivery: Sendable {
     let links: AccountActionLinks
     let send: @Sendable (AccountActionMessage) async throws -> Void
 
+    struct Issued: Sendable {
+        let message: AccountActionMessage
+        let tokenHash: String
+    }
+
     func deliver(userID: UUID, email: String, purpose: AccountActionPurpose, locale: String) async throws {
+        try await dispatch(issue(userID: userID, email: email, purpose: purpose, locale: locale, using: actions))
+    }
+
+    func issue(userID: UUID, email: String, purpose: AccountActionPurpose, locale: String,
+               using store: FluentAccountActionStore) async throws -> Issued {
         let token = tokens.generate()
         let link = try links.url(purpose: purpose, locale: locale, token: token.plaintext)
-        do { try await actions.issue(userID: userID, purpose: purpose, tokenHash: token.hash, targetEmail: email) }
+        do { try await store.issue(userID: userID, purpose: purpose, tokenHash: token.hash, targetEmail: email) }
         catch { throw AccountActionDeliveryError.persistenceFailed }
-        do { try await send(.init(recipient: email, purpose: purpose, locale: locale, link: link)) }
+        return Issued(message: .init(recipient: email, purpose: purpose, locale: locale, link: link), tokenHash: token.hash)
+    }
+
+    func dispatch(_ issued: Issued) async throws {
+        do { try await send(issued.message) }
         catch {
-            do { try await actions.invalidateIssuedToken(tokenHash: token.hash) }
+            do { try await actions.invalidateIssuedToken(tokenHash: issued.tokenHash) }
             catch { throw AccountActionDeliveryError.cleanupFailed }
             throw AccountActionDeliveryError.sendFailed
         }
