@@ -117,12 +117,13 @@ export default async function DashboardPage({
             <ul className="mt-3 flex flex-col gap-2">
               {myPackages.map((p) => (
                 <li key={`${p.scope}.${p.name}`}>
-                  <Card className="flex items-center justify-between py-3">
-                    <span className="text-sm font-semibold text-ink">
+                  <Card className="flex items-center justify-between gap-3 py-3">
+                    <span className="min-w-0 [overflow-wrap:anywhere] text-sm font-semibold text-ink">
                       <span className="text-ink-3">{p.scope}.</span>
                       {p.name}
                     </span>
                     <Badge
+                      className="shrink-0"
                       status={p.visibility === "private" ? "warning" : "info"}
                     >
                       {p.visibility === "private" ? t.dash.private : t.dash.public}
