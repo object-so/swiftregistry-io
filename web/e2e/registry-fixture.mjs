@@ -24,6 +24,24 @@ export function registryFixture(path) {
     status: 200, headers: { ...headers, "Content-Type": "application/json" },
     body: { id: "acme.widgets", version: "1.2.0", metadata: {}, resources: [] },
   };
+  // Every optional field present, so the detail screen shows its populated state (#580, #607).
+  if (path === "/acme/complete/2.1.0") return {
+    status: 200, headers: { ...headers, "Content-Type": "application/json" },
+    body: { id: "acme.complete", version: "2.1.0", publishedAt: "2026-11-01T09:30:00Z", metadata: {},
+      resources: [{ name: "source-archive", type: "application/zip", checksum: "0123456789abcdef".repeat(4) }] },
+  };
+  if (path === "/acme/complete/2.1.0/Package.swift") return {
+    status: 200, headers: { ...headers, "Content-Type": "text/x-swift" },
+    body: `// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "complete",
+    products: [.library(name: "Complete", targets: ["Complete"])],
+    targets: [.target(name: "Complete"), .testTarget(name: "CompleteTests", dependencies: ["Complete"])]
+)
+`,
+  };
   // Stable #578 UI states, shared by the SSR fixture and browser reads; not production data.
   if (path === "/acme/empty") return {
     status: 200, headers: { ...headers, "Content-Type": "application/json" },

@@ -19,7 +19,7 @@ export const test = base.extend({
         ...response.headers,
         "Access-Control-Allow-Origin": `http://127.0.0.1:${process.env.E2E_PORT ?? 3100}`,
         "Access-Control-Expose-Headers": "Content-Version, Retry-After",
-      }, body: JSON.stringify(response.body) });
+      }, body: typeof response.body === "string" ? response.body : JSON.stringify(response.body) });
     });
     await use(page);
   },

@@ -60,12 +60,12 @@ async function mockOperator(page: Page, {
   actionStatuses?: number[];
 } = {}) {
   const submittedActions: string[] = [];
-  const me: components["schemas"]["OperatorMe"] = {
+  const identity = (): components["schemas"]["OperatorMe"] => ({
     account: { ...account, roles: [role] },
     allowedActions: role === "superadmin" ? ["invite", "cancelInvitation", "grantRole", "revokeRole", "exportAudit",
       "cancelPayment", "closePaymentCancellation", "quarantineRelease", "restoreRelease"] : [],
     roleTargets: role === "superadmin" ? [roleTarget] : [],
-  };
+  });
 
   await page.route(`${origin}/api/operator/**`, async route => {
     const request = route.request();
@@ -77,14 +77,14 @@ async function mockOperator(page: Page, {
       case "GET csrf":
         return route.fulfill({ json: { token: csrf } });
       case "GET me":
-        return signedIn ? route.fulfill({ json: me }) : route.fulfill({ status: 401, json: { status: 401 } });
+        return signedIn ? route.fulfill({ json: identity() }) : route.fulfill({ status: 401, json: { status: 401 } });
       case "POST passkey/options":
         return route.fulfill({ json: authentication });
       case "POST passkey": {
         const { credential } = request.postDataJSON();
         expect(credential).toMatchObject({ type: "public-key", response: { signature: expect.any(String) } });
         signedIn = loginStatus === 200;
-        return route.fulfill({ status: loginStatus, json: signedIn ? me : { status: loginStatus } });
+        return route.fulfill({ status: loginStatus, json: signedIn ? identity() : { status: loginStatus } });
       }
       case "POST invitation/verify":
         expect(request.postDataJSON()).toEqual({ token: invitationToken });
@@ -123,7 +123,7 @@ async function mockOperator(page: Page, {
     }
   });
 
-  return { expire: () => { signedIn = false; }, submittedActions };
+  return { expire: () => { signedIn = false; }, demote: () => { role = "support"; }, submittedActions };
 }
 
 async function withAuthenticator(page: Page, run: () => Promise<void>) {
@@ -272,6 +272,34 @@ test("the operator console returns to sign-in when a live session expires", asyn
 
   await expect(page).toHaveURL(`${origin}/ja/operator-login`);
   await expect(page.getByRole("heading", { name: t.title, exact: true })).toBeVisible();
+});
+
+// #587 N10. The document carries no operator identity; the console reads the role after it loads.
+test("a superadmin demoted to support loses the privileged sections on recheck and reload", async ({ page }) => {
+  const t = en;
+  const session = await mockOperator(page, { role: "superadmin", signedIn: true });
+  const nav = page.getByRole("navigation", { name: t.eyebrow }), auditRow = page.getByRole("cell", { name: roleTarget.id });
+  await page.goto(`${origin}/en/operator#operator-audit`);
+  await expect(auditRow).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveText(consoleMenus(t));
+  await expect(page.getByRole("heading", { name: t.policy, exact: true })).toBeVisible();
+
+  const expectSupportOnly = async () => {
+    await expect(page.locator("#operator-overview").getByText(t.roles.support, { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(t.sectionDenied);
+    await expect(nav.getByRole("link")).toHaveText([t.overview]);
+    await expect(auditRow).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: t.policy, exact: true })).toHaveCount(0);
+  };
+  session.demote();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expectSupportOnly();
+
+  const response = (await page.reload())!;
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  const html = await response.text();
+  for (const value of [account.email, roleTarget.id, roleTarget.email]) expect(html).not.toContain(value);
+  await expectSupportOnly();
 });
 
 test("logout ends the operator session and returns to sign-in", async ({ page }) => {
