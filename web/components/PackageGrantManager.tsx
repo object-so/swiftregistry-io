@@ -41,10 +41,10 @@ export function PackageGrantManager({ locale, orgID, scope, name, labels: t, onA
         if (!active) return;
         setData(null); setSelected(""); setEdits({}); setConfirming(null);
         if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) onAccessLost();
-        else setError(t.error);
+        else setError(t.loadError);
       });
     return () => { active = false; };
-  }, [locale, path, subjectsPath, revision, t.error, onAccessLost]);
+  }, [locale, path, subjectsPath, revision, t.loadError, onAccessLost]);
   useLayoutEffect(() => {
     if (confirming) confirmation.current?.querySelector("button")?.focus();
     else if (cancelFocus.current) {

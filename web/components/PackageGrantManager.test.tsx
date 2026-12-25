@@ -74,7 +74,8 @@ describe("package grant management", () => {
     setup("owner");
     vi.mocked(accountRequest).mockRejectedValueOnce(new Error("fixture offline"));
     const section = await screen.findByRole("region", { name: t.access.title });
-    await within(section).findByRole("alert");
+    // 아무것도 바꾸지 않았으므로 변경 실패가 아니라 조회 실패를 알린다.
+    expect(await within(section).findByRole("alert")).toHaveTextContent(t.access.loadError);
     expect(within(section).queryByText(t.access.empty)).not.toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: t.access.save })).not.toBeInTheDocument();
     fireEvent.click(within(section).getByRole("button", { name: t.access.retry }));

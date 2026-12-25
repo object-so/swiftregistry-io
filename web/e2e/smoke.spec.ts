@@ -28,6 +28,17 @@ test.describe("테마·로케일·a11y 스모크", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   });
 
+  for (const [locale, title] of [["ko", "페이지를 찾을 수 없습니다"], ["en", "Page not found"], ["ja", "ページが見つかりません"]] as const) {
+    test(`일치하는 경로가 없는 주소도 언어별 404를 보여 준다(${locale})`, async ({ page }) => {
+      const response = await page.goto(`/${locale}/this-page-does-not-exist/deeper`);
+      expect(response?.status()).toBe(404);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Swift Registry/ }).first()).toBeVisible();
+    });
+  }
+
   for (const locale of ["ko", "en", "ja"] as const) {
     test(`홈 렌더 스모크(${locale})`, async ({ page }) => {
       await page.goto(`/${locale}`);

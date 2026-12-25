@@ -766,6 +766,7 @@
         "saved": "Grant saved.",
         "revoked": "Grant revoked.",
         "error": "Could not update package access. Reload the current grants before trying again.",
+        "loadError": "Could not load package access. Try reloading it in a moment.",
         "unavailable": "Package access is no longer available. Reload to check your access.",
         "retry": "Reload grants",
         "invalid": "This subject or permission is no longer valid. Reload the current grants.",
@@ -1266,7 +1267,7 @@
     "featTitle": "Enterprise features",
     "features": [
       "SSO / SAML / OIDC",
-      "SCIM",
+      "SCIM (planned)",
       "IP allowlist",
       "PrivateLink",
       "Private DNS",
@@ -1278,7 +1279,7 @@
       "SIEM export",
       "Package approval workflow",
       "No-public-host validation",
-      "Binary artifact proxy",
+      "Binary artifact proxy (planned)",
       "Signing certificate policies"
     ],
     "ng": {
