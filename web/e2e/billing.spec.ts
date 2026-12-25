@@ -181,3 +181,79 @@ for (const { locale, theme, width, height } of screenCases) {
     });
   }
 }
+
+for (const { locale, theme, width, height } of screenCases) {
+  test(`${locale} card registration with a provider key ${theme} ${width}x${height}: agreement, SDK failure and provider handoff`, async ({ page, baseURL }, testInfo) => {
+    const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).billing;
+    const clientKey = "test_ck_synthetic_e2e_not_a_real_key";
+    const errors: string[] = [], external: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("request", request => { if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== baseURL) external.push(request.url()); });
+    await useScreen(page, { theme, width, height });
+    await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-key-${locale}-${theme}-${width}-${testInfo.retry}`, domain: "127.0.0.1", path: "/" }]);
+    // The E2E build has no provider key, so only the browser bundle receives a synthetic one.
+    let injected = 0;
+    await page.route("**/_next/static/**/*.js", async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/[\w$]+(?:\.default)?\.env\.NEXT_PUBLIC_TOSS_CLIENT_KEY/g, () => { injected++; return JSON.stringify(clientKey); });
+      await route.fulfill({ response, body });
+    });
+    let sdkAvailable = false;
+    await page.route(/^https:\/\/([^/]+\.)?tosspayments\.com\//, route => sdkAvailable
+      ? route.fulfill({ contentType: "text/javascript", body: `window.TossPayments = key => ({ payment: ({ customerKey }) => ({
+          requestBillingAuth: options => { window.syntheticBillingAuth = { key, customerKey, ...options }; return new Promise(() => {}); } }) });` })
+      : route.abort());
+    await billingPost(page, "cancel");
+    const main = page.getByRole("main");
+    const register = main.getByRole("button", { name: t.startCheckout, exact: true });
+    const billingPath = `/${locale}/billing?org=${orgId}`;
+
+    // Checkout opens by client navigation: a server render of this build would not know the key.
+    await page.goto(billingPath);
+    await main.getByRole("link", { name: t.confirmInvoiceAction, exact: true }).click();
+    await expect(main.getByRole("heading", { name: t.confirmInvoiceTitle, exact: true })).toBeVisible();
+    await expect(main.getByText("₩100", { exact: true })).toBeVisible();
+    await expect(main.getByText(t.disabled, { exact: true })).toHaveCount(0);
+    expect(injected).toBeGreaterThan(0);
+    await expect(register).toBeDisabled();
+    await main.getByRole("checkbox", { name: t.invoiceAgree, exact: true }).check();
+    await expect(register).toBeEnabled();
+    await expectVariant(page, locale, theme);
+    await expectScreen(page, main.getByRole("heading", { name: t.confirmInvoiceTitle, exact: true }));
+    await page.screenshot({ path: testInfo.outputPath("key-invoice.png"), fullPage: true });
+
+    await page.goto(billingPath);
+    await main.getByRole("link", { name: t.confirmResumeAction, exact: true }).click();
+    const heading = main.getByRole("heading", { name: t.upgradePro, exact: true });
+    await expect(main.getByText(proPrice(t.monthlyPrice), { exact: true })).toBeVisible();
+    await expect(main.getByText(t.disabled, { exact: true })).toHaveCount(0);
+    await expect(register).toBeDisabled();
+    await main.getByRole("checkbox", { name: t.agree, exact: true }).check();
+    await expect(register).toBeEnabled();
+    await expectScreen(page, heading);
+    await page.screenshot({ path: testInfo.outputPath("key-ready.png"), fullPage: true });
+    expect(external).toEqual([]);
+
+    await register.click();
+    await expect(main.getByRole("alert")).toHaveText(t.failed);
+    await expect(register).toBeEnabled();
+    await expectScreen(page, heading);
+    await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
+    await page.screenshot({ path: testInfo.outputPath("key-failed.png"), fullPage: true });
+
+    sdkAvailable = true;
+    await register.click();
+    const { customerKey } = await billingPost(page, "customer-key");
+    const checkout = `${baseURL}/${locale}/billing/checkout`;
+    await expect.poll(() => page.evaluate(() => (window as unknown as { syntheticBillingAuth?: unknown }).syntheticBillingAuth)).toEqual({
+      key: clientKey, customerKey, method: "CARD", successUrl: `${checkout}/success?org=${orgId}`, failUrl: `${checkout}/fail`,
+    });
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    await expect(register).toBeDisabled();
+    await expectScreen(page, heading);
+    // One failed and one successful SDK load; nothing else leaves the test host.
+    expect(external).toEqual(Array(2).fill("https://js.tosspayments.com/v2/standard"));
+    expect(errors).toEqual([]);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}

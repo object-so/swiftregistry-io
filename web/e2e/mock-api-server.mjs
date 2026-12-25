@@ -135,6 +135,17 @@ function teamMemberFixtures(req) {
 }
 const acceptedInvitations = new Set();
 const pendingLogins = new Map();
+// One more than AUDIT_PER_PAGE, so the screen needs a second page.
+const auditHistory = Array.from({ length: 51 }, (_, index) => ({
+  id: `00000000-0000-0000-0000-${String(index + 1).padStart(12, "0")}`, outcome: "success",
+  createdAt: new Date(Date.UTC(2026, 10, 3, 12) - index * 3_600_000).toISOString(),
+  ...[
+    { action: "package.publish", subject: "acme/kit@1.0.0", actorLabel: "release-automation@example.invalid", detail: "Synthetic E2E audit event" },
+    { action: "token.issued", subject: "ci-release-publish", actorLabel: "dev@example.com", detail: null },
+    { action: "org.member.role_changed", subject: "release-engineering-member@example.invalid", actorLabel: "dev@example.com", detail: "member -> admin" },
+    { action: "publish.signing_policy.rejected", subject: "acme/shared-networking-and-package-distribution@12.10.3-beta.1", actorLabel: null, detail: "Synthetic signing policy violation" },
+  ][index % 4],
+}));
 const packageSigningStates = new Map();
 function packageSigningState(req) {
   const session = (req.headers.cookie ?? "").match(/(?:^|;\s*)swr_session=([^;]+)/)?.[1] ?? "anonymous";
@@ -189,7 +200,7 @@ const server = createServer(async (req, res) => {
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(perPage) || perPage < 1 || perPage > 100) {
       sendJson(res, 400, { status: 400 }); return;
     }
-    const events = [{ id: "00000000-0000-0000-0000-0000000000c1", action: "package.publish", subject: "acme/kit@1.0.0", outcome: "success", actorLabel: "synthetic@example.com", detail: "Synthetic E2E audit event", createdAt: "2026-11-03T00:00:00Z" }];
+    const events = sessionValue(req) === "e2e-packages-signing-audit-history" ? auditHistory : [{ id: "00000000-0000-0000-0000-0000000000c1", action: "package.publish", subject: "acme/kit@1.0.0", outcome: "success", actorLabel: "synthetic@example.com", detail: "Synthetic E2E audit event", createdAt: "2026-11-03T00:00:00Z" }];
     const action = requestURL.searchParams.get("action");
     sendJson(res, 200, events.filter(event => action === null || event.action === action).slice((page - 1) * perPage, page * perPage)); return;
   }

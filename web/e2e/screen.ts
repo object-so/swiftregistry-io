@@ -26,7 +26,8 @@ export async function expectNoHorizontalOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
-export async function expectScreen(page: Page, heading: Locator) {
+/** `idle` lists live regions the screen keeps mounted without text, as "idle status". */
+export async function expectScreen(page: Page, heading: Locator, idle: string[] = []) {
   await expect(heading).toBeVisible();
   await expectNoHorizontalOverflow(page);
   expect.soft(await page.evaluate(() => {
@@ -62,9 +63,9 @@ export async function expectScreen(page: Page, heading: Locator) {
     }
     // React renders a missing message key as an empty element.
     for (const node of document.querySelectorAll("main :is(h1, h2, legend, label, p, dt, dd, th, a, button)")) {
-      if (node.checkVisibility() && !node.textContent?.trim()) problems.push(`empty ${node.outerHTML.slice(0, 120)}`);
+      if (node.checkVisibility() && !node.textContent?.trim()) problems.push(node.getAttribute("role") === "status" ? "idle status" : `empty ${node.outerHTML.slice(0, 120)}`);
     }
     if (/undefined|\[object Object\]|operatorAuth\./.test(document.body.innerText)) problems.push("unresolved message");
     return problems;
-  })).toEqual([]);
+  })).toEqual(idle);
 }
