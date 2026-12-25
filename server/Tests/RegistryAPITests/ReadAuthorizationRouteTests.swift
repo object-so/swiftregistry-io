@@ -217,6 +217,13 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             try await app.test(.GET, "demo/public-pkg", headers: acceptHeaders) { res async in
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "public, no-cache, must-revalidate")
             }
+            // 익명 404도 재검증 없이 재사용되면 격리 해제나 새 발행 뒤에 남는다.
+            for path in ["acme/secret", "acme/no-such-package/1.0.0"] {
+                try await app.test(.GET, path, headers: acceptHeaders) { res async in
+                    XCTAssertEqual(res.status, .notFound)
+                    XCTAssertEqual(res.headers[.cacheControl], ["public, no-cache, must-revalidate"])
+                }
+            }
         }
     }
 

@@ -19,11 +19,14 @@ struct ReadCachePolicy: Sendable {
     /// 요청이 read 자격증명(`Authorization`)을 제시했는가. true면 응답을 공유 캐시 금지로 만든다.
     let credentialed: Bool
 
-    /// 응답 헤더에 정책을 적용한다(성공/에러 공통). Vary는 항상, no-store는 자격증명 제시 시.
+    /// 응답 헤더에 정책을 적용한다(성공/에러 공통). Vary는 항상, no-store는 자격증명 제시 시, 익명 응답에 지시가 없으면 재검증을 요구한다.
     func apply(to headers: inout HTTPHeaders) {
         headers.add(name: .vary, value: "Authorization")
         if credentialed {
             headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        } else if !headers.contains(name: .cacheControl) {
+            // 지시가 없는 404는 캐시가 임의 기간 재사용할 수 있어, 격리를 풀거나 새로 발행한 뒤에도 남을 수 있다.
+            headers.add(name: .cacheControl, value: Self.publicPackage)
         }
     }
 }
