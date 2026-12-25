@@ -831,15 +831,16 @@ jobs:
       id-token: write
     container:
       image: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
-      options: --cpus=4 --memory=6g
+      options: --cpus=4 --memory=6g --label swiftregistry.owner=ci-trusted-oidc --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
     services:
       postgres:
         image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_USER: swiftregistry
           POSTGRES_PASSWORD: swiftregistry
-          POSTGRES_DB: swiftregistry
+          POSTGRES_DB: swiftregistry_ci_${{ github.run_id }}_${{ github.run_attempt }}
         options: >-
+          --label swiftregistry.owner=ci-trusted-oidc --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
           --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g
           --health-cmd pg_isready
           --health-interval 5s
@@ -854,14 +855,15 @@ jobs:
         env:
           MINIO_ROOT_USER: minioadmin
           MINIO_ROOT_PASSWORD: minioadmin
+        options: --label swiftregistry.owner=ci-trusted-oidc --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
     env:
       RUN_DB_INTEGRATION_TESTS: "1"
-      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry_ci_${{ github.run_id }}_${{ github.run_attempt }}
       RUN_S3_INTEGRATION_TESTS: "1"
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY_ID: minioadmin
       S3_SECRET_ACCESS_KEY: minioadmin
-      S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
+      S3_BUCKET_ARTIFACTS: swiftregistry-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

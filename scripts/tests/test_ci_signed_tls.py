@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -13,6 +15,8 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -118,6 +122,24 @@ class SignedTLSCITests(unittest.TestCase):
                      '✘ Suite DatabaseTests skipped.\n']:
             with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, 'Unexpected skipped tests'):
                 self.module.validate_output(known + line + good, focused=False)
+
+    def test_workflow_services_carry_the_run_the_fixture_requires(self):
+        values = {'github.run_id': '451', 'github.run_attempt': '2'}
+        with patch.dict(os.environ, GITHUB_RUN_ID='451', GITHUB_RUN_ATTEMPT='2'):
+            self.setUp()
+        for workflow, name in [('ci', 'server'), ('minio-artifact', 'trusted-oidc-fixture')]:
+            source = (ROOT / f'.github/workflows/{workflow}.yml').read_text()
+            source = re.sub(r'\$\{\{ (github\.run_(?:id|attempt)) \}\}', lambda match: values[match.group(1)], source)
+            job = yaml.safe_load(source)['jobs'][name]
+            for key, value in self.module.SERVICES.items():
+                if 'REDIS' not in key or name == 'server':
+                    self.assertEqual(job['env'][key], value, name)
+            self.assertEqual(job['services']['postgres']['env']['POSTGRES_DB'], 'swiftregistry_ci_451_2')
+            self.assertEqual(job['env']['S3_BUCKET_ARTIFACTS'], 'swiftregistry-ci-451-2')
+            for item in [job['container'], *job['services'].values()]:
+                options = shlex.split(item['options'])
+                labels = [value for flag, value in zip(options, options[1:]) if flag == '--label']
+                self.assertEqual(labels, ['swiftregistry.owner=ci-' + name.removesuffix('-fixture'), 'swiftregistry.run=451-2'])
 
     def test_worker_template_is_dropped_when_full_test_command_fails(self):
         env = dict(self.module.SERVICES)
@@ -410,7 +432,7 @@ if kind == 'running':
         self.assertEqual(env['GITHUB_ACTIONS'], 'true')
         self.assertEqual(env['SIGNED_URL_S3_ENDPOINT'], 'https://localhost:9443')
         self.assertNotIn('S3_DOWNLOAD_ENDPOINT', env)
-        self.assertEqual(env['S3_BUCKET_ARTIFACTS'], 'swiftregistry-artifacts')
+        self.assertEqual(env['S3_BUCKET_ARTIFACTS'], values['S3_BUCKET_ARTIFACTS'])
         self.assertEqual(env['SIGNED_URL_S3_INTERNAL_ENDPOINT'], 'http://minio:9000')
         self.assertEqual(env['SIGNED_URL_CA_FILE'], '/owned/ca.crt')
         for key in ['GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'SSH_AUTH_SOCK',

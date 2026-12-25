@@ -31,11 +31,13 @@ SYSTEM_CA_BUNDLE = Path('/etc/ssl/certs/ca-certificates.crt')
 HOSTS = ['PUBLIC_HOST', 'APP_HOST', 'ARTIFACT_HOST', 'REGISTRY_HOST', 'REDIRECT_HOSTS']
 METHOD = 'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS'
 SIGNED_BUCKET = 'signed-download-fixture'
+# The workflow names the disposable database and bucket after the same run and attempt.
+RUN, ATTEMPT = os.environ.get('GITHUB_RUN_ID', '0'), os.environ.get('GITHUB_RUN_ATTEMPT', '0')
 SERVICES = {'RUN_S3_INTEGRATION_TESTS': '1', 'S3_ENDPOINT': 'http://minio:9000',
             'S3_ACCESS_KEY_ID': 'minioadmin', 'S3_SECRET_ACCESS_KEY': 'minioadmin',
-            'S3_BUCKET_ARTIFACTS': 'swiftregistry-artifacts',
+            'S3_BUCKET_ARTIFACTS': f'swiftregistry-ci-{RUN}-{ATTEMPT}',
             'RUN_DB_INTEGRATION_TESTS': '1',
-            'DATABASE_URL': 'postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry',
+            'DATABASE_URL': f'postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry_ci_{RUN}_{ATTEMPT}',
             'RUN_REDIS_INTEGRATION_TESTS': '1', 'REDIS_TEST_URL': 'redis://redis:6379'}
 
 

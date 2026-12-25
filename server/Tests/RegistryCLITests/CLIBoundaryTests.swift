@@ -279,7 +279,7 @@ private final class CLIFixture {
         let raw = try #require(environment["DATABASE_URL"])
         var url = try #require(URLComponents(string: raw))
         let isCIService = environment["GITHUB_ACTIONS"] == "true" && url.host == "postgres"
-            && url.port == 5432 && url.path == "/swiftregistry"
+            && url.port == 5432 && url.path.range(of: #"^/swiftregistry_ci_[0-9]+_[0-9]+$"#, options: .regularExpression) != nil
         try #require(isCIService || ["127.0.0.1", "localhost"].contains(url.host),
                      "DB integration was enabled without an approved disposable PostgreSQL endpoint.")
         try #require(postgresTool("createdb", server: url) == 0)

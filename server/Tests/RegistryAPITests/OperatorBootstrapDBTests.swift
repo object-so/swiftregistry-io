@@ -310,7 +310,7 @@ final class OperatorBootstrapDBTests: OperatorDBTestCase {
         let raw = try XCTUnwrap(environment["DATABASE_URL"])
         var url = try XCTUnwrap(URLComponents(string: raw))
         let isCIService = environment["GITHUB_ACTIONS"] == "true" && url.host == "postgres"
-            && url.port == 5432 && url.path == "/swiftregistry"
+            && url.port == 5432 && url.path.range(of: #"^/swiftregistry_ci_[0-9]+_[0-9]+$"#, options: .regularExpression) != nil
         guard isCIService || ["127.0.0.1", "localhost"].contains(url.host) else {
             XCTFail("DB integration was enabled without an approved disposable PostgreSQL endpoint.")
             return

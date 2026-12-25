@@ -200,14 +200,17 @@ jobs:
       actions: read
     container:
       image: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
-      options: --cpus=4 --memory=6g
+      options: --cpus=4 --memory=6g --label swiftregistry.owner=ci-server --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
     # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
     # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
     # 접근한다(host 포트 매핑 불필요 — 같은 Docker network).
+    # 라벨, DB 이름, 버킷 이름에 실행 ID와 시도 번호를 넣어 어느 실행의 자원인지 구분한다(#596).
+    # scripts/server-signed-tls.py가 같은 이름만 받는다.
     services:
       redis:
         image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
         options: >-
+          --label swiftregistry.owner=ci-server --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
           --tmpfs /data:rw,nosuid,nodev,noexec,size=64m
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -218,10 +221,11 @@ jobs:
         env:
           POSTGRES_USER: swiftregistry
           POSTGRES_PASSWORD: swiftregistry
-          POSTGRES_DB: swiftregistry
+          POSTGRES_DB: swiftregistry_ci_${{ github.run_id }}_${{ github.run_attempt }}
         # CI 러너 가운데 느린 장비에서는 여러 job이 동시에 돌 때 initdb가 1분 가까이 걸린다. 초기화 중의
         # 실패는 세지 않도록 start-period를 주고 재시도 횟수를 넉넉히 둔다(#340에서 실제로 unhealthy로 실패).
         options: >-
+          --label swiftregistry.owner=ci-server --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
           --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g
           --health-cmd pg_isready
           --health-interval 5s
@@ -239,17 +243,18 @@ jobs:
         env:
           MINIO_ROOT_USER: minioadmin
           MINIO_ROOT_PASSWORD: minioadmin
+        options: --label swiftregistry.owner=ci-server --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
         command: server /data
     env:
       RUN_REDIS_INTEGRATION_TESTS: "1"
       REDIS_TEST_URL: redis://redis:6379
       RUN_DB_INTEGRATION_TESTS: "1"
-      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry_ci_${{ github.run_id }}_${{ github.run_attempt }}
       RUN_S3_INTEGRATION_TESTS: "1"
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY_ID: minioadmin
       S3_SECRET_ACCESS_KEY: minioadmin
-      S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
+      S3_BUCKET_ARTIFACTS: swiftregistry-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -419,7 +424,7 @@ jobs:
     # 컨테이너 안에서는 root라 `e2e:install`이 맞는 브라우저를 내려받으므로 느려질 뿐 깨지지 않는다.
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
-      options: --cpus=4 --memory=6g --ipc=host
+      options: --cpus=4 --memory=6g --ipc=host --label swiftregistry.owner=ci-web --label swiftregistry.run=${{ github.run_id }}-${{ github.run_attempt }}
     defaults:
       run:
         shell: bash

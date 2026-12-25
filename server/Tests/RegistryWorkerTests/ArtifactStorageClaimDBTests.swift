@@ -23,7 +23,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
             try await withFixture(url: url, migrate: true, body)
             return
         }
-        guard url == "postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry",
+        guard url.range(of: #"^postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry_ci_[0-9]+_[0-9]+$"#, options: .regularExpression) != nil,
               template.range(of: #"^swiftregistry_worker_template_[0-9a-f]{16}$"#, options: .regularExpression) != nil else {
             throw FixtureDatabaseError.invalidTemplate
         }
