@@ -101,7 +101,7 @@ export interface paths {
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
                 429: components["responses"]["RateLimited"];
-                503: components["responses"]["RateLimitUnavailable"];
+                503: paths["/search"]["get"]["responses"]["503"];
             };
         };
         put?: never;
@@ -172,9 +172,11 @@ export interface paths {
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
                 429: components["responses"]["RateLimited"];
-                /** @description 검색 시간 제한 초과 또는 검색 백엔드 일시 장애. */
+                /** @description 검색 시간 제한 초과, 검색 백엔드 일시 장애 또는 요청 제한 저장소 장애. 요청 제한 저장소 장애의 Cache-Control은 `no-store`다. */
                 503: {
                     headers: {
+                        "Cache-Control"?: string;
+                        Vary: components["headers"]["VaryAuthorization"];
                         [name: string]: unknown;
                     };
                     content: {
@@ -596,6 +598,8 @@ export interface paths {
                 303: {
                     headers: {
                         Location?: string;
+                        "Cache-Control": components["headers"]["CacheControl"];
+                        Vary: components["headers"]["VaryAuthorization"];
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -722,6 +726,8 @@ export interface paths {
                         "Content-Version": components["headers"]["ContentVersion"];
                         "Content-Range"?: string;
                         "Accept-Ranges"?: string;
+                        "Cache-Control": components["headers"]["CacheControl"];
+                        Vary: components["headers"]["VaryAuthorization"];
                         [name: string]: unknown;
                     };
                     content: {
@@ -975,6 +981,8 @@ export interface components {
         /** @description RFC 9457 problem+json 오류. */
         Problem: {
             headers: {
+                "Cache-Control": components["headers"]["CacheControl"];
+                Vary: components["headers"]["VaryAuthorization"];
                 [name: string]: unknown;
             };
             content: {
@@ -1014,7 +1022,7 @@ export interface components {
     headers: {
         /** @description 레지스트리 API 버전(항상 `1`). */
         ContentVersion: string;
-        /** @description 패키지 관련 익명·공개 응답은 `public, no-cache, must-revalidate`로 재사용 전에 서버 확인을 요구한다. availability의 익명 응답만 `public, max-age=60`을 사용한다. 자격 증명을 제시한 요청(Bearer/Basic)의 응답은 `private, no-store` 정책을 적용한다. */
+        /** @description 패키지 관련 익명·공개 응답은 오류를 포함해 `public, no-cache, must-revalidate`로 재사용 전에 서버 확인을 요구한다. availability의 익명 응답만 `public, max-age=60`을 사용한다. 자격 증명을 제시한 요청(Bearer/Basic)의 응답은 `private, no-store` 정책을 적용한다. */
         CacheControl: string;
         /** @description read 인가는 `Authorization`에 종속 → 모든 read 응답에 포함(자격증명별 캐시 키링). */
         VaryAuthorization: string;

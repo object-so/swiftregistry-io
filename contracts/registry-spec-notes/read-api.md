@@ -38,7 +38,8 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
   **모든** read 응답(성공/에러)에 `Vary: Authorization`을 단다(자격증명별 캐시 키링 — 익명 private 404가 토큰
   요청에 재생되는 누출 방지). 자격증명을 제시한 응답은 `Cache-Control: private, no-store`로 덮어쓴다. 정책은
   `req.readCachePolicy`로 적재해 에러 경로(throw → 전역 problem 렌더)에서도 동일 적용한다.
-- 아래 §들의 `Cache-Control: public, max-age=60`은 **익명** 응답 기준이다(자격증명 제시 시 위 규칙으로 no-store).
+- **익명** 응답은 `/availability`의 `public, max-age=60`을 빼면 모두 `Cache-Control: public, no-cache, must-revalidate`다. 지시가 없던
+  오류 응답과 매니페스트 303에도 같은 값을 붙인다. 자격증명을 제시하면 위 규칙으로 `private, no-store`가 된다.
 
 ## §4.1 목록
 
@@ -48,7 +49,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 - 와이어 순서는 **precedence 내림차순**을 보존한다(Foundation JSONEncoder가 동적 키 순서를 보존하지
   않으므로 버전 키 레벨을 수동 직렬화).
 - `Link: rel="latest-version"`은 **non-yanked 최고 precedence**(prerelease 포함, §4.1). 전부 yanked면 생략.
-- `Cache-Control: public, max-age=60`(목록은 publish/yank로 변함 — immutable 금지).
+- 목록은 publish/yank로 변하므로 재사용 전에 서버 확인을 요구한다(immutable 금지).
 
 ## §4.2 메타데이터
 
@@ -59,7 +60,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
   헤더는 §4.4 다운로드 응답에 단다.
 - `Link`: latest/successor/predecessor(**non-yanked 형제**로만 — yanked로 유도 금지).
 - yanked → **410**. `.json` 확장자는 try-raw-then-fallback으로 해석(`1.0.0-alpha.json` 같은 실제 버전 보존).
-- `Cache-Control: public, max-age=60`(yank로 410이 될 수 있어 immutable 금지).
+- yank로 410이 될 수 있어 재사용 전에 서버 확인을 요구한다(immutable 금지).
 
 ## §4.3 매니페스트
 
@@ -68,7 +69,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
   있으며 매칭은 **파일명** 기준.
 - 매니페스트는 PR2의 `ManifestDocument` **인라인 TEXT**라 객체 스토리지 없이 서빙한다. 발행 시
   파일명 형식·tools-version↔파일명↔본문 일치를 강제(throwing init + ModelMiddleware + DB CHECK).
-- `Link rel="alternate"`(filename·swift-tools-version 속성). yanked → 410. `Cache-Control: max-age=60`.
+- `Link rel="alternate"`(filename·swift-tools-version 속성). yanked → 410.
 
 ## §4.4 소스 아카이브
 
@@ -85,7 +86,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
   `Content-Disposition`.
 - **Range**(RFC 7233 단일 구간): closed/open-ended/suffix → 206 + `Content-Range`, 다중·malformed → 200
   무시, 불만족 → **416**(+`Content-Range: bytes */{total}`, 본문 없음, problem+json 아님). overflow 안전.
-- yanked → 410. 스토어 길이와 기대치 불일치 시 under-run 대신 500. `Cache-Control: max-age=60`.
+- yanked → 410. 스토어 길이와 기대치 불일치 시 under-run 대신 500.
 - `SourceArchiveDescriptor`는 Encodable이 아니며 API JSON에 스토리지 키를 넣지 않는다. 운영
   private 서명 URL에는 인가된 클라이언트가 사용할 객체 경로가 포함된다.
 - S3/MinIO 통합 검증은 명시 opt-in으로 실행한다. 단기 URL 검증에는 HTTPS fixture/CA가 필요하며,
@@ -95,7 +96,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 
 - `GET /identifiers?url=<repo>` → `{identifiers: ["scope.name", ...]}`. `RepositoryURL` canonical로 정규화해
   exact 매칭(2차 정규화기 없음 — `https://github.com/x/y`와 `…/y.git`·대문자 호스트 동일 매칭).
-- `url` 누락/빈 값 → **400**, 파싱 불가 → 400, 매칭 없음 → **404**. `Cache-Control: max-age=60`.
+- `url` 누락/빈 값 → **400**, 파싱 불가 → 400, 매칭 없음 → **404**.
 
 ## base URL / 보안
 
