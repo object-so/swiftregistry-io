@@ -102,7 +102,7 @@ Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을
 
 ## Compose 환경 변수와의 차이
 
-[프로덕션 Compose](../../../docker-compose.prod.yml)의 API와 Worker가 받는 환경 변수 가운데 이 차트가 전달하지 않는 항목은 아래가 전부다.
+[프로덕션 Compose](../../../docker-compose.prod.yml)의 API, Worker, Web이 받는 환경 변수 가운데 이 차트가 전달하지 않는 항목은 아래가 전부다.
 `scripts/tests/test_helm_compose_contract.py`가 두 구성을 비교하며, 차트에도 없고 이 표에도 없는 변수가 생기면 실패한다.
 차트에 추가된 변수나 Compose에서 사라진 변수가 표에 남아 있어도 실패한다.
 `BILLING_ENABLED`, `OSV_SCAN_ENABLED`, `SIGNUP_ENABLED`는 차트가 `false`로 고정해 전달한다.
@@ -120,7 +120,7 @@ Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을
 | `SOCIAL_GOOGLE_ENABLED` | API | 위와 같다 |
 | `SOCIAL_GOOGLE_CLIENT_ID` | API | 위와 같다 |
 | `SOCIAL_GOOGLE_CLIENT_SECRET_FILE` | API | 위와 같다 |
-| `ADMIN_ORIGIN` | API | gateway에 운영자 콘솔 호스트가 없고 registry 호스트는 운영자 API를 404로 거부한다. 값이 없으면 운영자 인증 경로를 등록하지 않는다 |
+| `ADMIN_ORIGIN` | API, Web | gateway에 운영자 콘솔 호스트가 없고 registry 호스트는 운영자 API를 404로 거부한다. 값이 없으면 운영자 인증 경로를 등록하지 않는다 |
 | `TRUSTED_PUBLISHING_ENABLED` | API, Worker | 게시자 등록은 운영자 콘솔에서 활성화해야 하는데 차트는 콘솔을 제공하지 않는다 |
 | `LEGACY_APP_ORIGIN` | API | 기존 공개 서비스의 앱 도메인을 옮길 때만 쓰는 값이다 |
 | `LEGACY_APP_ORIGIN_UNTIL` | API | 위와 같다 |
@@ -131,6 +131,9 @@ Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을
 | `SUPPLY_CHAIN_OSV_SCAN_ENABLED` | Worker | 외부 취약점 조회를 끈 상태로 배포한다. 차트는 `OSV_SCAN_ENABLED`도 `false`로 고정한다 |
 | `SUPPLY_CHAIN_OSV_SNAPSHOT_FILE` | Worker | 서명된 취약점 스냅샷을 마운트하는 입력이 차트에 없다 |
 | `SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE` | Worker | 위와 같다 |
+| `LEGAL_PUBLISHED` | Web | 값이 없으면 웹이 `/legal`의 약관, 개인정보, 환불 문서를 공개한다. Compose도 기본값이 비어 있어 결과가 같다. 이 문서를 숨기는 입력은 차트에 없다 |
+| `NEXT_PUBLIC_DEFAULT_LOCALE` | Web | 값이 없으면 한국어를 기본 언어로 사용한다. Compose의 기본값도 `ko`다 |
+| `ALLOW_SINGLE_HOST_DEV` | Web | 로컬 개발에서만 쓰는 예외다. Compose는 빈 값으로 꺼 두고 차트는 전달하지 않는다 |
 
 ## 단계별 시험 설치
 

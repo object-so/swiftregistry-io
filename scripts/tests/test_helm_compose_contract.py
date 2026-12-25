@@ -32,13 +32,13 @@ def chart_variables(template):
 
 
 class HelmComposeContractTests(unittest.TestCase):
-    def test_api_and_worker_contract_matches_compose_or_is_excluded(self):
-        excluded = {'API': set(), 'Worker': set()}
+    def test_workload_contract_matches_compose_or_is_excluded(self):
+        excluded = {'API': set(), 'Worker': set(), 'Web': set()}
         for name, targets, reason in table(CHART / 'README.md', '## Compose 환경 변수와의 차이'):
             self.assertTrue(reason, name)
             for target in targets.split(', '):
                 excluded[target].add(name.strip('`'))
-        for service, target in (('api', 'API'), ('worker', 'Worker')):
+        for service, target in (('api', 'API'), ('worker', 'Worker'), ('web', 'Web')):
             with self.subTest(service=service):
                 compose = set(SERVICES[service]['environment'])
                 chart = chart_variables(f'deployment-{service}.yaml')
@@ -51,6 +51,9 @@ class HelmComposeContractTests(unittest.TestCase):
         path = '/' + health['test'][-1].rsplit('/', 1)[1]
         self.assertIn('readinessProbe: {httpGet: {path: %s, port: http}, timeoutSeconds: %s}'
                       % (path, health['timeout'].rstrip('s')), api)
+        self.assertIn('/api/healthz', SERVICES['web']['healthcheck']['test'][-1])
+        self.assertIn('readinessProbe: {httpGet: {path: /api/healthz, port: http}}',
+                      (CHART / 'templates/deployment-web.yaml').read_text())
         self.assertNotIn('healthcheck', SERVICES['worker'])
         self.assertNotIn('Probe:', worker)
 
