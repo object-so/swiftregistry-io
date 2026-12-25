@@ -1,4 +1,6 @@
 """Exercise the quarantine smoke's cleanup and signed-URL check without Docker or a server."""
+import http.client
+import http.server
 import importlib.util
 import json
 import os
@@ -8,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,6 +127,78 @@ class ReleaseQuarantineTests(unittest.TestCase):
         self.assertEqual(status(target.replace('Expires=86400', 'Expires=96400'), 0), 403)
         self.assertEqual(status(target.replace('/test.txt', '/other.txt'), 0), 403)
         self.assertEqual(status('/test.txt', 0), 403)
+
+    def test_shared_cache_follows_the_response_headers(self):
+        module = load()
+
+        class Origin(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = self.server.body
+                same = self.headers.get('If-None-Match') == '"' + body.decode() + '"'
+                self.send_response(304 if same else self.server.status)
+                for name, value in self.server.fields:
+                    self.send_header(name, value)
+                self.send_header('ETag', '"' + body.decode() + '"')
+                self.end_headers()
+                self.wfile.write(b'' if same else body)
+
+            def log_message(self, *_):
+                pass
+
+        origin = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Origin)
+        origin.status = 200
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        cache = module.shared_cache(origin.server_address[1])
+
+        def read(path, **headers):
+            connection = http.client.HTTPConnection('127.0.0.1', cache.server_address[1], timeout=5)
+            try:
+                connection.request('GET', path, headers=headers)
+                response = connection.getresponse()
+                return response.getheader('x-cache'), response.read().decode()
+            finally:
+                connection.close()
+
+        token = {'Authorization': 'Bearer one'}
+        # Each row reads once, changes the origin body from old to new and reads again.
+        rows = [
+            ([('Cache-Control', 'public, max-age=60')], {}, {}, [('stored', 'old'), ('hit', 'old')]),
+            ([('Cache-Control', 'max-age=60, s-maxage=0')], {}, {}, [('stored', 'old'), ('stored', 'new')]),
+            ([('Cache-Control', 'public, no-cache, must-revalidate')], {}, {}, [('stored', 'old'), ('stored', 'new')]),
+            ([('Cache-Control', 'public, no-cache, max-age=60')], {}, {}, [('stored', 'old'), ('stored', 'new')]),
+            ([('Cache-Control', 'private, max-age=60')], {}, {}, [('bypass', 'old'), ('bypass', 'new')]),
+            ([('Cache-Control', 'no-store, max-age=60')], {}, {}, [('bypass', 'old'), ('bypass', 'new')]),
+            ([], {}, {}, [('bypass', 'old'), ('bypass', 'new')]),
+            ([('Cache-Control', 'max-age=60'), ('Vary', '*')], {}, {}, [('bypass', 'old'), ('bypass', 'new')]),
+            ([('Cache-Control', 'max-age=60')], token, token, [('bypass', 'old'), ('bypass', 'new')]),
+            ([('Cache-Control', 'public, max-age=60')], token, token, [('stored', 'old'), ('hit', 'old')]),
+            # Vary arrives in separate fields, as the registry sends it.
+            ([('Cache-Control', 'public, max-age=60'), ('Vary', 'Accept'), ('Vary', 'Authorization')], {}, token,
+             [('stored', 'old'), ('stored', 'new')]),
+            ([('Cache-Control', 'public, max-age=60')], {}, {'Range': 'bytes=0-0'}, [('stored', 'old'), ('bypass', 'new')]),
+        ]
+        try:
+            for index, (fields, first, second, expected) in enumerate(rows):
+                with self.subTest(fields=fields, first=first, second=second):
+                    origin.fields, origin.body = fields, b'old'
+                    actual = [read(f'/{index}', **first)]
+                    origin.body = b'new'
+                    self.assertEqual([*actual, read(f'/{index}', **second)], expected)
+            # A kept 404 must not outlive the release's return, and a 404 without the header is not kept.
+            for index, (fields, kept) in enumerate([([('Cache-Control', 'public, no-cache, must-revalidate')], 'stored'), ([], 'bypass')]):
+                with self.subTest(status=404, fields=fields):
+                    origin.fields, origin.body, origin.status = fields, b'gone', 404
+                    actual = [read(f'/missing/{index}')]
+                    origin.body, origin.status = b'back', 200
+                    self.assertEqual([*actual, read(f'/missing/{index}')], [(kept, 'gone'), (kept, 'back')])
+            origin.fields, origin.body = [('Cache-Control', 'no-cache')], b'old'
+            self.assertEqual([read('/same'), read('/same')], [('stored', 'old'), ('revalidated', 'old')])
+        finally:
+            origin.shutdown()
+            origin.server_close()
+        self.assertEqual(read('/same'), ('bypass', ''), 'A copy was served without asking the origin')
+        cache.shutdown()
+        cache.server_close()
 
 
 if __name__ == '__main__':

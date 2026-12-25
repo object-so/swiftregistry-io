@@ -3,6 +3,7 @@
 
 Runs a built swiftregistry binary in production mode with disposable PostgreSQL and Redis containers.
 The object store is a stand-in that verifies SigV4 download URLs and their expiry; it is not MinIO.
+The shared cache is a stand-in that follows the RFC 9111 storage and reuse rules; it is not Caddy or a CDN.
 Quarantine rows are written with SQL, so the operator passkey action and its audit are out of scope.
 """
 import argparse
@@ -135,6 +136,78 @@ class ObjectStore(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class SharedCache(http.server.BaseHTTPRequestHandler):
+    """A shared cache that obeys Cache-Control, Vary and Authorization and reports its decision in X-Cache.
+
+    stored: sent by the origin and kept; bypass: sent by the origin and not kept;
+    revalidated: the origin confirmed the copy; hit: the origin was not asked.
+    """
+    # shortcut: no Expires, heuristic freshness or request Cache-Control, add them when the registry relies on one.
+    protocol_version = 'HTTP/1.1'
+    CONNECTION_FIELDS = {'connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length'}
+
+    def do_GET(self):
+        entries = self.server.entries.setdefault(self.path, {})
+        asked = {name.lower(): ', '.join(self.headers.get_all(name)) for name in self.headers.keys()}
+        conditional = asked.keys() & {'range', 'if-none-match', 'if-modified-since'}
+        # The stored Vary names select the variant that this request may reuse.
+        key = next((item for item in list(entries) if all(asked.get(name) == value for name, value in item)), None)
+        copy = None if conditional or key is None else entries[key]
+        if copy and time.monotonic() - copy['at'] < copy['lifetime']:
+            return self.answer(copy['status'], {**copy['fields'], 'age': str(int(time.monotonic() - copy['at']))},
+                               copy['body'], 'hit')
+
+        sent = {name: value for name, value in asked.items() if name not in self.CONNECTION_FIELDS}
+        if copy and 'etag' in copy['fields']:
+            sent['if-none-match'] = copy['fields']['etag']
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.origin, timeout=15)
+        self.server.origin_requests += 1
+        try:
+            connection.request('GET', self.path, headers=sent)
+            response = connection.getresponse()
+            status, body = response.status, response.read()
+            fields = {name.lower(): response.getheader(name) for name, _ in response.getheaders()
+                      if name.lower() not in self.CONNECTION_FIELDS}
+        except (OSError, http.client.HTTPException):
+            return self.answer(504, {}, b'', 'bypass')
+        finally:
+            connection.close()
+        outcome = 'stored'
+        if copy and status == 304:
+            status, fields, body, outcome = copy['status'], {**copy['fields'], **fields}, copy['body'], 'revalidated'
+
+        control = {name.strip().lower(): value.strip(' "') for name, _, value in
+                   (item.partition('=') for item in fields.get('cache-control', '').split(','))}
+        vary = sorted({name.strip().lower() for name in fields.get('vary', '').split(',') if name.strip()})
+        if (conditional or '*' in vary or control.keys() & {'no-store', 'private'}
+                or not control.keys() & {'no-cache', 'max-age', 's-maxage'}
+                or 'authorization' in asked and not control.keys() & {'public', 'must-revalidate', 's-maxage'}):
+            return self.answer(status, fields, body, 'bypass')
+        lifetime = 0 if 'no-cache' in control else int(control.get('s-maxage', control.get('max-age')))
+        entries[tuple((name, asked.get(name)) for name in vary)] = {
+            'status': status, 'fields': fields, 'body': body, 'at': time.monotonic(), 'lifetime': lifetime}
+        self.answer(status, fields, body, outcome)
+
+    def answer(self, status, fields, body, outcome):
+        self.send_response_only(status)
+        for name, value in {**fields, 'x-cache': outcome}.items():
+            self.send_header(name, value)
+        if status != 304:
+            self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def shared_cache(origin):
+    listener = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SharedCache)
+    listener.origin, listener.entries, listener.origin_requests = origin, {}, 0
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    return listener
+
+
 def archive(version):
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as bundle:
@@ -215,6 +288,9 @@ class Fixture:
             SELECT gen_random_uuid(), s.organization_id, s.id, p.id, t.id, 'publish'
             FROM packages p JOIN scopes s ON s.id = p.scope_id JOIN tokens t ON t.organization_id = s.organization_id""")
         self.serve()
+        self.cache = shared_cache(self.port)
+        self.listeners.append(self.cache)
+        self.cache_port = self.cache.server_address[1]
 
     def serve(self):
         with (self.directory / 'server.log').open('ab') as log:
@@ -241,8 +317,8 @@ class Fixture:
         return docker('exec', self.postgres, 'psql', '-U', 'postgres', '-d', self.database, '-v', 'ON_ERROR_STOP=1',
                       '-qAt', '-c', statement)
 
-    def request(self, path, method='GET', body=None, headers=None, token=False):
-        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+    def request(self, path, method='GET', body=None, headers=None, token=False, port=None):
+        connection = http.client.HTTPConnection('127.0.0.1', port or self.port, timeout=15)
         values = {'Accept': JSON_TYPE, **(headers or {}), **({'Authorization': 'Bearer ' + self.token} if token else {})}
         try:
             connection.request(method, path, body=body, headers=values)
@@ -252,6 +328,12 @@ class Fixture:
             return response.status, {key: response.getheader(key) for key in fields}, response.read()
         finally:
             connection.close()
+
+    def through_cache(self, path, token=False):
+        """Return the status, cache decision, Cache-Control and origin requests of one read through the shared cache."""
+        before = self.cache.origin_requests
+        status, headers, body = self.request(path, headers={'Accept': '*/*'}, token=token, port=self.cache_port)
+        return [status, headers['x-cache'], headers.get('cache-control'), self.cache.origin_requests - before], headers, body
 
     def signed(self, location):
         url = urllib.parse.urlsplit(location)
@@ -282,7 +364,7 @@ class Fixture:
         self.sql(f'INSERT INTO release_quarantines (release_id, created_at) VALUES ({release}, now())' if active
                  else f'DELETE FROM release_quarantines WHERE release_id = {release}')
 
-    def resolve(self, project, cache, requirement=f'from: "{KEPT}"'):
+    def resolve(self, project, cache, requirement=f'from: "{KEPT}"', port=None):
         """Resolve with native SwiftPM and return the selected version, or None when resolution fails."""
         root, state = self.directory / project, self.directory / cache
         source = root / 'Sources/Consumer'
@@ -294,7 +376,7 @@ class Fixture:
             '    targets: [.target(name: "Consumer", dependencies: [.product(name: "example", package: "demo.example")])])\n')
         (state / 'config').mkdir(parents=True, exist_ok=True)
         (state / 'config/registries.json').write_text(json.dumps({
-            'version': 1, 'registries': {'demo': {'url': f'http://127.0.0.1:{self.port}', 'allowInsecureHTTP': True}},
+            'version': 1, 'registries': {'demo': {'url': f'http://127.0.0.1:{port or self.port}', 'allowInsecureHTTP': True}},
             'security': {'default': {'signing': {'onUnsigned': 'silentAllow'}}}}))
         result = subprocess.run(
             ['swift', 'package', '--package-path', str(root), '--scratch-path', str(root / '.build'),
@@ -316,22 +398,22 @@ def check(name, actual, expected):
         raise RuntimeError(f'{name}: {actual!r} != {expected!r}')
 
 
-def anonymous(fixture, phase, versions, etag=None):
+def anonymous(fixture, phase, versions, etag=None, port=None):
     """Compare every anonymous read of the target and kept releases with the expected visible versions."""
-    status, headers, body = fixture.request('/demo/example')
+    status, headers, body = fixture.request('/demo/example', port=port)
     listed = sorted(json.loads(body)['releases'])
     check(phase + ' list', [status, [item for item in listed if item != '1.0.0'], headers['cache-control']],
           [200, versions, 'public, no-cache, must-revalidate'])
     check(phase + ' list latest link', f'/{versions[-1]}>; rel="latest-version"' in headers['link'], True)
     for path in ['/search?q=example', '/search/catalog']:
-        status, _, body = fixture.request(path)
+        status, _, body = fixture.request(path, port=port)
         check(phase + ' ' + path, [status, [row['latestVersion'] for row in json.loads(body)['results']]],
               [200, versions[-1:]])
     for version in [KEPT, TARGET]:
         expected = 200 if version in versions else 404
         for suffix in ['', '/Package.swift', '.zip']:
             check(f'{phase} {version}{suffix}', fixture.request(f'/demo/example/{version}{suffix}', headers={
-                'Accept': '*/*'})[0], expected)
+                'Accept': '*/*'}, port=port)[0], expected)
     if etag:
         # A cache that kept the archive has to revalidate it and must not be told that it is still current.
         status, headers, _ = fixture.request(f'/demo/example/{TARGET}.zip', headers={'If-None-Match': etag, 'Accept': '*/*'})
@@ -348,20 +430,51 @@ def smoke(fixture):
     anonymous(fixture, 'before', [KEPT, TARGET], etag)
     check('before SwiftPM', fixture.resolve('existing', 'cache-existing'), TARGET)
 
+    revalidate, private = 'public, no-cache, must-revalidate', 'private, no-store'
+    anonymous(fixture, 'before shared cache', [KEPT, TARGET], port=fixture.cache_port)
+    target_paths = [f'/demo/example/{TARGET}{suffix}' for suffix in ['', '/Package.swift', '.zip']]
+    for path in ['/demo/example', '/search?q=example', '/search/catalog', *target_paths]:
+        result, headers, _ = fixture.through_cache(path)
+        check('before shared cache keeps but asks again ' + path,
+              [result, {'accept', 'authorization'} <= set(headers['vary'].lower().split(', '))], [[200, 'stored', revalidate, 1], True])
+    check('before shared cache with token', fixture.through_cache(zip_path, token=True)[0], [200, 'bypass', private, 1])
+    # The one read that a cache may reuse proves that the cache can serve a copy without the origin.
+    check('shared cache availability', [fixture.through_cache('/availability')[0] for _ in range(2)],
+          [[200, 'stored', 'public, max-age=60', 1], [200, 'hit', 'public, max-age=60', 0]])
+    check('shared cache availability with token', fixture.through_cache('/availability', token=True)[0],
+          [200, 'bypass', private, 1])
+
     fixture.visibility('private')
     status, headers, _ = fixture.request(zip_path, headers={'Accept': '*/*'}, token=True)
     location = headers.get('location', '')
-    lifetime = int(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query)).get('X-Amz-Expires', '0'))
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))
+    lifetime = int(query.get('X-Amz-Expires', '0'))
+    check('before signed URL cache override', query.get('response-cache-control'), private)
+    expires = datetime.strptime(query['X-Amz-Date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc).timestamp() + lifetime
     check('before private archive', [status, headers['cache-control'], lifetime], [303, 'private, no-store', 60])
     issued = time.monotonic()
     fixture.quarantine(True)
     print('phase quarantined', flush=True)
     check('quarantined private archive', fixture.request(zip_path, headers={'Accept': '*/*'}, token=True)[0], 404)
     status, body = fixture.signed(location)
+    left = round(expires - time.time(), 1)
     check('quarantined signed URL issued earlier', [status, body == archives[TARGET]], [200, True])
+    print(json.dumps({'measured': 'seconds left on the signed URL after quarantine', 'value': left, 'lifetime': lifetime}), flush=True)
+    check('quarantined signed URL seconds left within lifetime', 0 < left <= lifetime, True)
     fixture.visibility('public')
 
     anonymous(fixture, 'quarantined', [KEPT], etag)
+    # The copy from before is still there, so a 404 below comes from asking again and not from an empty cache.
+    check('quarantined shared cache still holds the archive',
+          [item['body'] == archives[TARGET] for item in fixture.cache.entries[zip_path].values()], [True])
+    for path in target_paths:
+        # Without the header a cache may keep the 404 for a time of its own and still answer it after the release is restored.
+        check('quarantined anonymous 404 ' + path, fixture.request(path, headers={'Accept': '*/*'})[1].get('cache-control'), revalidate)
+        check('quarantined shared cache asks again ' + path, fixture.through_cache(path)[0], [404, 'stored', revalidate, 1])
+    check('quarantined shared cache with token', fixture.through_cache(zip_path, token=True)[0], [404, 'bypass', private, 1])
+    anonymous(fixture, 'quarantined shared cache', [KEPT], port=fixture.cache_port)
+    check('quarantined new SwiftPM cache through shared cache',
+          fixture.resolve('fresh-shared', 'cache-fresh-shared', port=fixture.cache_port), KEPT)
     copies = [item.read_text() for item in (fixture.directory / 'existing/.build').rglob('Example.swift')]
     check('quarantined existing copy', copies, [f'public let version = "{TARGET}"\n'])
     check('quarantined existing project', fixture.resolve('existing', 'cache-existing'), TARGET)
@@ -371,14 +484,26 @@ def smoke(fixture):
     check('quarantined exact version with existing SwiftPM cache',
           fixture.resolve('exact-cached', 'cache-existing', f'exact: "{TARGET}"'), None)
     time.sleep(max(0, lifetime + 1 - (time.monotonic() - issued)))
+    print(json.dumps({'measured': 'seconds left on the signed URL when it is refused', 'value': round(expires - time.time(), 1)}), flush=True)
     check('quarantined signed URL after expiry', fixture.signed(location)[0], 403)
 
     fixture.quarantine(False)
     print('phase restored', flush=True)
     anonymous(fixture, 'restored', [KEPT, TARGET], etag)
+    for path in target_paths:
+        check('restored shared cache ' + path, fixture.through_cache(path)[0], [200, 'stored', revalidate, 1])
+    anonymous(fixture, 'restored shared cache', [KEPT, TARGET], port=fixture.cache_port)
+    check('restored shared cache archive bytes', fixture.through_cache(zip_path)[2] == archives[TARGET], True)
+    check('restored new SwiftPM cache through shared cache',
+          fixture.resolve('restored-shared', 'cache-restored-shared', port=fixture.cache_port), TARGET)
     check('restored archive bytes', fixture.request(zip_path, headers={'Accept': '*/*'})[2] == archives[TARGET], True)
     fixture.visibility('private')
     status, headers, _ = fixture.request(zip_path, headers={'Accept': '*/*'}, token=True)
+    for token, expected in [(False, [404, 1]), (True, [303, 1]), (False, [404, 1])]:
+        code, decision, control, asked = fixture.through_cache(zip_path, token)[0]
+        check(f'restored private archive through shared cache, token {token}', [code, asked], expected)
+        if token:
+            check('restored private archive redirect is not kept', [decision, control], ['bypass', private])
     check('restored private archive', [status, fixture.signed(headers['location'])[0]], [303, 200])
     fixture.visibility('public')
     check('restored new SwiftPM cache', fixture.resolve('restored', 'cache-restored'), TARGET)
