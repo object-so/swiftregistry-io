@@ -164,5 +164,6 @@ Swift 출력은 실행 중 계속 전달해 강제 종료 전의 실패 근거�
 시스템 bundle 경로를 사용하므로 환경 변수로 기본 client의 신뢰 설정을 바꾼다고 가정하지 않는다.
 시스템 trust와 실제 앱의 운영 S3_DOWNLOAD_ENDPOINT 설정은 이 fixture가 변경하지 않는다.
 
-기존 전체 suite는 원래 CI bucket swiftregistry-artifacts를 사용하고, 서명 fixture는
-signed-download-fixture를 사용해 객체 목록·GC·상태 검사의 데이터 간섭을 피한다.
+기존 전체 suite는 CI bucket `swiftregistry-ci-<실행 ID>-<시도 번호>`를 사용하고(`75d8502`부터이며 그 전에는
+고정 이름 swiftregistry-artifacts였다), 서명 fixture는 signed-download-fixture를 사용해 객체 목록·GC·상태 검사의
+데이터 간섭을 피한다. 새 bucket 이름을 쓴 CI 실행은 아직 없다.

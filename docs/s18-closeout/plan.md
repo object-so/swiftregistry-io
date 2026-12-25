@@ -35,7 +35,21 @@ C2와 C3은 [운영자 역할·동작 표](../p3-auth/operator-role-action-menu-
 - [x] 5 v0.19.6 승급·배포(2026-12-24). 2~4단계를 develop에 병합하고 버전과 CHANGELOG를 올렸다([5acc084](https://github.com/object-so/swiftregistry-io/commit/5acc084), push 완료). 병합본은 Linux 전체 XCTest 1317건 실패 0(skip 21), Swift Testing 591건 통과였다. skip 21건은 S3·Redis·메일·실제 SwiftPM·브라우저·성능처럼 별도 환경이 있어야 실행되는 연동 시험이다. Python·MCP 시험 통과, `gen:api` 차이 0, swiftformat 위반 0도 확인했다. [develop CI 51332292471](https://github.com/object-so/swiftregistry-io/actions/runs/51332292471)은 docker-build만 실패했다. 웹 이미지의 Debian `libc6`에 새로 등록된 CVE-2026-146838(HIGH)이 원인이고 Debian 13 수정판은 없다. 사용자가 2027-01-23까지의 한정 예외를 승인해 [59e8e97](https://github.com/object-so/swiftregistry-io/commit/59e8e97)에 넣었고([검사 문서](../vulnerability-scanning.md)), 다음 [CI 51360408824](https://github.com/object-so/swiftregistry-io/actions/runs/51360408824)는 server에서 signal 9가 재발해 실패했다. 러너의 커널 기록에서 컨테이너 6GB 한도 초과를 확인했고, 테스트 빌드의 동시 컴파일을 2개로 줄였다([cd39c2c](https://github.com/object-so/swiftregistry-io/commit/cd39c2c), 최대 메모리 5.19GiB에서 3.37GiB, 시간 341초에서 355초). 배포 대상은 develop 병합 [785a75a](https://github.com/object-so/swiftregistry-io/commit/785a75a)로 바뀌었다. [develop CI 51377634546](https://github.com/object-so/swiftregistry-io/actions/runs/51377634546), [main CI 51420319380](https://github.com/object-so/swiftregistry-io/actions/runs/51420319380), 서명 태그 v0.19.6, [release 51458966542](https://github.com/object-so/swiftregistry-io/actions/runs/51458966542)가 모두 성공했다. lilith 배포 뒤 스모크 26건이 통과했고 healthz는 0.19.6, readyz는 s3·database·redis가 ok였다. registry 호스트의 관리 API 8개 경로는 404, app 호스트는 401로 응답했다.
 - [ ] 6 v0.19.7과 MinIO 교체. 2026-12-24 사용자 결정으로 v0.19.7에 인증 후속 수정을 넣었다([6e1a6b4](https://github.com/object-so/swiftregistry-io/commit/6e1a6b4), [4ce5c45](https://github.com/object-so/swiftregistry-io/commit/4ce5c45)). 사용자와 연결된 토큰의 토큰 목록·폐기와 미러 쓰기에서 현재 소유자인지 다시 확인하고, 재인증 뒤 거부된 운영자 작업에서도 패스키 사용 횟수를 보존하며, SSO issuer 상한을 서버·계약·화면 모두 2048바이트로 맞춘다. 상한을 4096으로 올리는 안은 고유 색인의 한도(2704바이트) 때문에 첫 로그인이 실패해 취소했다. 운영의 SSO 설정과 사용자 연결 토큰은 모두 0건이다(12-24 읽기 전용 집계). 사용자 연결 토큰의 미러 목록·진단 조회는 바꾸지 않았다. Linux 전체 XCTest 1321건 실패 0(skip 21), Swift Testing 591건, 웹 단위 1349건이 통과했다.
   MinIO는 게시 workflow를 main에서 실행했다([실행 51310172227](https://github.com/object-so/swiftregistry-io/actions/runs/51310172227), 성공). 새 이미지의 digest는 `sha256:6b98d1cca0a807211ce5a77ce56cdb005894127c57076b568c04fe0ff8bfe3ac`이고 HIGH·CRITICAL 취약점은 0건이다. 이미지 비교, 운영 호스트에 미리 받기, pin 변경은 GHCR 읽기 권한(`read:packages`)이 있어야 하며 사용자 조치를 기다린다. 권한이 생기기 전에 v0.19.7이 나가면 MinIO는 다음 버전에서 바꾼다.
+  2026-12-24~25 결과: v0.19.7은 태그와 GitHub Release를 만들었지만 운영 배포가 중간에 끊겨 완료하지 않았다. 사용자 결정에 따라 v0.19.6 웹을 복구한 뒤 v0.19.8([d23ce86](https://github.com/object-so/swiftregistry-io/commit/d23ce869d52f16785dd71b4734a628b3702833cf))을 한 번에 배포했다. 2026-12-25 00:24 UTC에 끝났고 스모크 26건이 통과했다. MinIO 교체는 GHCR 읽기 권한이 없어 하지 않았다.
 - [ ] 7 기록 정합과 종료. 미러 자동 수집 미채택을 #606·#118에 기록하고, #587 #593 #595 #602 #605 #607에 결과를 남긴다. 수용 근거가 모두 갖춰진 이슈만 닫는다. 마일스톤 16의 집계 차이와 `swift-nio-http2` 1.46.1 브랜치를 판정한다. main에 들어간 작업 브랜치는 SHA를 기록하고 지운다. 실행 자원(터미널, 컨테이너, 볼륨)이 0개인지 확인한다. 이 문서와 [실행 런북](../../AGENTS.md)·[Claude 지침](../../CLAUDE.md)의 계획 경로 갱신은 이 단계에 속한다.
+
+## v0.19.9 배포 계획(승인 전)
+
+v0.19.8까지의 자율 배포 승인은 v0.19.9에 적용되지 않는다. 버전 번호, 태그, 운영 배포는 사용자 승인을 받은 뒤 진행한다.
+순서와 확인 방법은 [배포와 유지보수 계획](../operations/maintenance.md#정기-릴리스와-핫픽스)을 따르고, 여기에는 이번 릴리스에만 해당하는 내용을 적는다.
+
+- **배포해야 하는 이유**: v0.15.0~v0.19.8은 이메일 인증 메일과 비밀번호 재설정 메일을 보내지 못한다(`e5caa64`, `e8b080d`에서 수정).
+- **함께 나가는 변경**: 익명 오류 응답의 캐시 지시, 이름이 같은 패키지를 먼저 보여 주는 검색, 언어별 404, 긴 패키지 이름의 화면 넘침, 역할 변경 거부의 404·409 구분. 전체 목록은 [CHANGELOG](../../CHANGELOG.md)의 `[Unreleased]`에 있다.
+- **운영 변경 없음**: 마이그레이션, 운영 Compose, 배포·백업·GC 스크립트는 `d23ce86` 이후 바뀌지 않았다(파일 목록으로 확인). 시크릿 회전과 MinIO 교체는 포함하지 않는다.
+- **시기**: artifacts 호스트의 인증서는 2027-01-29에 만료되어 2026-12-30 무렵 스모크의 30일 기준에 걸린다. 그 전에 배포하거나 갱신을 확인한 뒤 배포한다. libc6 예외가 끝나는 2027-01-23 전에 승급을 마친다.
+- **릴리스 커밋**: `Version.swift`를 0.19.9로 올리고 CHANGELOG의 `[Unreleased]`를 `[0.19.9]`로 바꾼다. `[Unreleased]`의 Helm `web.appHost` 형식 제한은 Helm 사용자에게 호환성 변경이므로 버전 번호를 함께 확인한다.
+- **배포 뒤 확인**: `/healthz`가 0.19.9인지, 익명 404에 재검증 지시가 있는지, 없는 주소가 언어별 404인지 본다. 재설정 메일의 실제 수신은 소유자가 본인 계정으로 확인한다. 운영에서 메일을 받은 기록은 아직 없다. 다음 정기 백업의 성공도 확인한다.
+- **되돌림**: 배포 중 실패는 컨트롤러가 이전 커밋으로 복구한다. 성공을 확정한 뒤의 회귀는 수정 버전을 새로 내보낸다. v0.19.8로 되돌리면 메일 발송이 다시 멈춘다. 이전 태그를 다시 배포하는 절차는 문서에 없으므로 소유자 승인이 필요하다.
 
 ## 열린 이슈 18건
 

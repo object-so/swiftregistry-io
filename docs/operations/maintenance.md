@@ -30,6 +30,7 @@ DDNS와 GC는 실패 알림이 따로 없으므로 로그를 직접 봅니다.
 | 주간(제안) | 타이머와 지난 실행 | 위 «매일» 표 | 위 표의 기준 |
 | 주간(제안) | 디스크 여유 | `df -Pk /` | 15GB(15728640 KB) 이상. [디스크 기준](./runbook.md#디스크-기준) |
 | 월간(제안) | 인증서 | 설치된 컨트롤러의 `deploy smoke` | 호스트 이름 일치, 남은 날수가 기준(기본 30일) 이상. [인증서](./runbook.md#인증서) |
+| 월간(제안) | Dependabot이 다루지 않는 고정값(SwiftPM 의존성, Compose와 Dockerfile의 이미지 digest) | `grep -rn '@sha256:' docker-compose.prod.yml infra/docker`, `server/Package.resolved` | 보안 수정이 나온 버전을 쓰고 있음. 갱신은 develop CI를 거쳐 릴리스로 배포 |
 | 월간(제안) | 기한이 있는 항목 | 아래 «기한이 있는 항목» | 지난 기한이 없음 |
 | 분기(제안) | 복구 실증 | 아래 «복구 실증» | 종료 코드 0 |
 
@@ -57,7 +58,7 @@ DDNS와 GC는 실패 알림이 따로 없으므로 로그를 직접 봅니다.
 |---|---|---|
 | 1 | `develop` push의 `ci-success` 성공 | [티어](./pipeline-tiers.md#티어) |
 | 2 | 사용자에게 승급을 묻고 `scripts/promote-develop.sh`로 `main` 승급, `main` push의 `ci-success` 확인 | [AGENTS.md 6절](../../AGENTS.md#6-승급) |
-| 3 | `CHANGELOG.md` 갱신은 승급 전에 끝내고, `main`의 검증한 SHA에 서명 태그를 만들어 push | [Releases](../../AGENTS.md#releases배포종료) |
+| 3 | `CHANGELOG.md`와 `server/Sources/RegistryCore/Version.swift` 갱신은 승급 전에 끝내고(태그와의 일치를 검사하는 단계는 없음), `main`의 검증한 SHA에 서명 태그를 만들어 push | [Releases](../../AGENTS.md#releases배포종료) |
 | 4 | `release.yml`의 GitHub Release 생성 성공 확인 | [티어](./pipeline-tiers.md#티어) |
 | 5 | 아래 «끊김 없는 배포» | [배포 규칙](./pipeline-tiers.md#배포-규칙) |
 | 6 | 스모크(`deploy`에 포함)와 checkpoint 확정 확인 | [배포](./runbook.md#배포) |
@@ -79,6 +80,8 @@ tmux 밖에서 실행하다가 연결이 끊기면 배포를 중단하고 이전
 | 남은 잠금 | `docker ps -a --filter name=swiftregistry-prod-deploy-lock --filter name=swiftregistry-prod-backup-lock` | 컨테이너 없음 |
 | 미해결 원장 | `ls -A "${SECRETS_DIR:?}" \| grep rollback-baseline` | 출력과 `ls` 오류가 모두 없음 |
 
+배포는 GC(07:30 UTC부터 최대 45분)와 백업(19:30 UTC부터 최대 2시간)을 피해 시작합니다. 배포 잠금과 백업·GC 잠금은 이름이 달라 서로를 막지 않습니다. 스모크는 인증서 잔여 일수가 30일 미만이면 실패해 자동 복구로 이어지므로, 31일 미만인 호스트가 있으면 Caddy의 갱신을 먼저 확인합니다.
+
 잠금이 있으면 지우기 전에 [종료 불명 복구](./artifact-gc.md#종료-불명-복구)와 [되돌리기](./pipeline-tiers.md#되돌리기)를 확인합니다.
 
 새 버전을 배포하는 순서입니다.
@@ -86,7 +89,7 @@ tmux 밖에서 실행하다가 연결이 끊기면 배포를 중단하고 이전
 1. 배포 컨트롤러를 새 디렉터리에 설치합니다. [컨트롤러 설치](./pipeline-tiers.md#컨트롤러-설치)
 2. 백업·DDNS·GC 스크립트나 유닛이 바뀐 릴리스에서만, 그 변경이 승인된 범위 안에서 `~/.local/share/swiftregistry/`의 사본을 갱신합니다. 꺼져 있던 타이머를 새로 켜는 일은 갱신에 포함되지 않습니다.
    DDNS와 백업은 [설치와 갱신](./runbook.md#설치와-갱신), GC의 두 파일은 [실행 경로와 백업 배제](./artifact-gc.md#실행-경로와-백업-배제)를 따릅니다.
-3. tmux 안에서 설치한 컨트롤러의 `deploy deploy <tag|origin/main>`을 실행합니다.
+3. tmux 안에서 설치한 컨트롤러의 `deploy deploy <tag|origin/main>`을 실행합니다. 공용 러너와 Docker 데몬을 함께 쓰는 호스트에서는 `ACK_SHARED_DOCKER_DAEMON=1`이 필요하며, 소유자 승인을 받은 뒤에만 지정합니다([배포 규칙](./pipeline-tiers.md#배포-규칙)).
 
 ## 이전 이미지가 사라진 경우의 복구
 
