@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { Dictionary } from "../lib/i18n";
 
-const { dash, billing }: Dictionary = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
+const { dash, billing, error }: Dictionary = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
 
 // #587 N4. Each browser starts with a dedicated session on the real Next auth path.
 const organizations = [
@@ -15,7 +16,7 @@ const dashboard = "/en/dashboard";
 const packages = `${dashboard}/packages`;
 const t = dash.packageManagement;
 
-async function signInAs(page: Page, session: "empty" | "single" | "many") {
+async function signInAs(page: Page, session: "empty" | "single" | "many" | `demotion-${string}`) {
   await page.context().addCookies([{
     name: "swr_session",
     value: `e2e-organization-roles-${session}`,
@@ -103,3 +104,66 @@ test("switching organizations discards the previous package data and search stat
   await expect(previousPackage).toHaveCount(0);
   await expect(search).toHaveValue("");
 });
+
+// #587 N10. The browser keeps one session while the API lowers its role, as another owner would.
+for (const role of ["admin", "member"] as const) {
+  test(`an owner demoted to ${role} gets no owner content from documents, navigation or the session recheck`, async ({ page }) => {
+    await signInAs(page, `demotion-${randomUUID()}`);
+    const main = page.getByRole("main"), nav = page.getByRole("navigation", { name: dash.navigation });
+    const usage = main.getByRole("heading", { name: billing.usage, exact: true });
+    const prepare = main.getByRole("link", { name: `${t.prepare.title} →`, exact: true });
+    const billingPath = `/en/billing?org=${owner.id}`;
+    // Owner data that each server-rendered document contains before the change.
+    const ownerDocuments = [
+      [billingPath, "2026-10-30T10:00:00Z"],
+      [`/en/tokens?org=${owner.id}`, "Synthetic read-only CI"],
+      [`/en/audit?org=${owner.id}`, "Synthetic E2E audit event"],
+    ];
+    const ownerRole = '\\"role\\":\\"owner\\"';
+    const read = async (path: string) => {
+      const response = await page.request.get(path);
+      expect(response.headers()["cache-control"], path).toContain("no-store");
+      return { status: response.status(), html: await response.text() };
+    };
+    for (const [path, data] of ownerDocuments) {
+      const { status, html } = await read(path);
+      expect(status, path).toBe(200);
+      expect(html.includes(data) && html.includes(ownerRole), path).toBe(true);
+    }
+    await page.goto(`${packages}?org=${owner.id}`);
+    await expect(prepare).toBeVisible();
+    await nav.getByRole("link", { name: dash.nav.billing, exact: true }).click();
+    await expect(usage).toBeVisible();
+    await nav.getByRole("link", { name: dash.nav.packages, exact: true }).click();
+    await expect(prepare).toBeVisible();
+
+    const { token } = await (await page.request.get("/api/auth/csrf")).json();
+    const change = await page.request.patch(`/api/orgs/${owner.id}/members/00000000-0000-0000-0000-000000000001`,
+      { data: { role }, headers: { "X-CSRF-Token": token } });
+    expect(change.status()).toBe(200);
+
+    // The billing screen was already rendered for the owner in this tab; opening it again must ask the server.
+    await nav.getByRole("link", { name: dash.nav.billing, exact: true }).click();
+    await expect(page.getByRole("heading", { name: error.title, exact: true })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("main")).toHaveCount(1);
+    await expect(nav).toBeVisible();
+    await expect(page).toHaveURL(url => url.pathname + url.search === billingPath);
+    await expect(usage).toHaveCount(0);
+    for (const [path, data] of ownerDocuments) {
+      const { status, html } = await read(path);
+      expect(status, path).toBe(404);
+      expect(html.includes(data) || html.includes(ownerRole), path).toBe(false);
+    }
+    expect((await read(`${packages}/new?org=${owner.id}`)).status).toBe(role === "admin" ? 200 : 404);
+
+    // Going back restores the client-cached owner render without a request, so history navigation must recheck access.
+    await page.goBack();
+    const recheck = page.getByRole("dialog", { name: "Session verification" });
+    await expect(recheck.getByRole("status")).toContainText("organization access has changed");
+    await recheck.getByRole("button", { name: "Reload page", exact: true }).click();
+    await expect(recheck).toHaveCount(0);
+    await expect(main.getByRole("link", { name: owner.pkg, exact: true })).toBeVisible();
+    await expect(prepare).toHaveCount(role === "admin" ? 1 : 0);
+  });
+}

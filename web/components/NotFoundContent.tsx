@@ -6,13 +6,13 @@ import { getDictionary, defaultLocale, isLocale } from "@/lib/i18n";
 
 // 요청 경로의 첫 세그먼트로 로케일을 판별해 404 본문을 렌더한다.
 // [locale]/not-found(셸 안)와 root app/not-found(자체 html/body)가 공유 — 둘 다 요청 로케일 유지.
-export default function NotFoundContent() {
+export default function NotFoundContent({ as: Root = "main" }: { as?: "main" | "div" }) {
   const seg = usePathname()?.split("/")[1];
   const locale = isLocale(seg) ? seg : defaultLocale;
   const t = getDictionary(locale).error;
 
   return (
-    <main className="mx-auto grid min-h-[70vh] max-w-lg place-items-center px-6 py-12">
+    <Root className="mx-auto grid min-h-[70vh] max-w-lg place-items-center px-6 py-12">
       <div className="text-center">
         {/* 큰 코드 — 의미 전달 텍스트라 light 대비 위해 text-accent-ink. */}
         <div className="font-mono text-6xl font-extrabold leading-none tracking-tighter text-accent-ink">
@@ -37,6 +37,6 @@ export default function NotFoundContent() {
           </Link>
         </div>
       </div>
-    </main>
+    </Root>
   );
 }

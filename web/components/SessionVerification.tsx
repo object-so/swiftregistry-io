@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { Me } from "@/lib/auth/session";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 import { Button } from "./Button";
@@ -18,6 +19,9 @@ export function SessionVerification({ locale, me, organizationID, onVerified, on
   const principal = useRef(me.user.id.toLowerCase());
   const [status, setStatus] = useState<"ready" | "checking" | "failed" | "expired" | "changed">("ready");
   const verify = useRef<() => void>(() => {});
+  const screen = `${usePathname()}?${useSearchParams()}`;
+  const shown = useRef(screen);
+  useEffect(() => { shown.current = screen; }, [screen]);
   const text = copy[locale as keyof typeof copy] ?? copy.en;
 
   useEffect(() => {
@@ -65,14 +69,22 @@ export function SessionVerification({ locale, me, organizationID, onVerified, on
     const visibility = () => { if (document.visibilityState === "visible") void check(); else hide(); };
     const restore = (event: PageTransitionEvent) => { if (event.persisted) { show(); onReload(); } };
     window.addEventListener("focus", verify.current);
+    // Back and forward can show a cached screen without asking the server. Links to a hash also fire popstate.
+    const history = () => {
+      if (shown.current !== `${window.location.pathname}?${new URLSearchParams(window.location.search)}`) void check();
+    };
+    window.addEventListener("popstate", history);
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
     const focus = verify.current;
+    // A changed organization cancels the previous check while the dialog is still open.
+    if (panel.current?.open) void check();
     return () => {
       alive = false; request?.abort(); clearTimeout(timer);
       window.removeEventListener("focus", focus);
+      window.removeEventListener("popstate", history);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", hide);

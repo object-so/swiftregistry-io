@@ -161,6 +161,10 @@ function observationState(req) {
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
+  // Each demotion test owns one mutable copy of the single-owner session.
+  if (/^e2e-organization-roles-demotion-[a-z0-9-]+$/.test(sessionValue(req)) && !roleMatrixSessions.has(sessionValue(req))) {
+    roleMatrixSessions.set(sessionValue(req), roleMatrixOrganizations.slice(0, 1));
+  }
   const requestURL = new URL(url, "http://127.0.0.1");
   if (method === "GET" && requestURL.pathname.startsWith("/api/status/incidents")) {
     const headers = { "Content-Version": "1", "Cache-Control": "no-store" };
@@ -363,7 +367,7 @@ const server = createServer(async (req, res) => {
     }
     const reply = registryFixture(url);
     res.writeHead(reply.status, reply.headers);
-    res.end(method === "HEAD" ? undefined : JSON.stringify(reply.body));
+    res.end(method === "HEAD" ? undefined : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
     return;
   }
   if (method === "GET" && url === "/api/auth/csrf") {
@@ -715,6 +719,27 @@ const server = createServer(async (req, res) => {
     packages.push({ ...pkg, versionCount: 0, latestVersion: null, signed: false });
     createdPackages.set(key, packages);
     sendJson(res, 201, pkg, { "Cache-Control": "private, no-store" }); return;
+  }
+
+  // Wire effect only; PostgreSQL tests prove who may change a role and the last-owner rule.
+  const memberRole = /^\/api\/orgs\/([^/]+)\/members\/([^/]+)$/.exec(requestURL.pathname);
+  if (memberRole && method === "PATCH" && sessionValue(req).startsWith("e2e-organization-roles-demotion-")) {
+    const organizations = organizationsForSession(sessionValue(req));
+    if (memberRole[1] !== organizations[0].id || memberRole[2] !== ME.user.id) { sendJson(res, 404, { status: 404 }); return; }
+    const { role } = await readJsonBody(req);
+    roleMatrixSessions.set(sessionValue(req), [{ ...organizations[0], role }]);
+    sendJson(res, 200, { userID: ME.user.id, role }); return;
+  }
+
+  const mirrors = /^\/api\/orgs\/([^/]+)\/mirrors$/.exec(requestURL.pathname);
+  if (mirrors && method === "GET") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const organization = organizationsForSession(sessionValue(req)).find(org => org.id === mirrors[1]);
+    if (!organization) { sendJson(res, 404, { status: 404 }); return; }
+    sendJson(res, 200, [
+      { id: "00000000-0000-0000-0000-0000000000f1", organizationID: organization.id, name: "Internal Git", kind: "git", upstreamURL: "https://git.example.invalid/mirrors/swift-package-dependencies", createdAt: "2026-11-01T00:00:00Z" },
+      { id: "00000000-0000-0000-0000-0000000000f2", organizationID: organization.id, name: "Internal registry", kind: "registry", upstreamURL: "https://registry.example.invalid/swift", createdAt: "2026-11-01T00:00:00Z" },
+    ]); return;
   }
 
   const s5b = /^\/api\/orgs\/[^/]+\/(packages|signing)(?:\/.*)?$/.test(url);

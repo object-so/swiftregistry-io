@@ -3,8 +3,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { getDictionary } from "@/lib/i18n";
 import { AppShell, type AppShellLabels } from "./AppShell";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), reload: vi.fn(), assign: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/en/dashboard", useSearchParams: () => new URLSearchParams({ org: "00000000-0000-0000-0000-0000000000a1" }) }));
+const api = vi.hoisted(() => ({ get: vi.fn(), reload: vi.fn(), assign: vi.fn(), organization: "" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/en/dashboard", useSearchParams: () => new URLSearchParams({ org: api.organization }) }));
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), createManagementClient: () => ({ GET: api.get }) }));
 vi.mock("./LangToggle", () => ({ LangToggle: () => null }));
 vi.mock("./ThemeToggle", () => ({ ThemeToggle: () => null }));
@@ -37,10 +37,13 @@ const labels: AppShellLabels = {
   createOrg: t.dash.create.newTitle, sections: t.dash.sections,
 };
 const result = (data: unknown, status = 200) => ({ data, response: new Response(null, { status }) });
-beforeEach(() => { vi.resetAllMocks(); api.get.mockResolvedValue(result(me)); });
+beforeEach(() => { vi.resetAllMocks(); window.location.pathname = "/en/dashboard"; api.organization = me.memberships[0].organizationID; api.get.mockResolvedValue(result(me)); });
 
-function mount() { render(<AppShell locale="en" me={me} labels={labels}><label>Draft<input defaultValue="preserve me" /></label></AppShell>); }
+const shell = (value = me) => <AppShell locale="en" me={value} labels={labels}><label>Draft<input defaultValue="preserve me" /></label></AppShell>;
+function mount(value = me) { return render(shell(value)); }
 function focus() { act(() => { window.dispatchEvent(new Event("focus")); }); }
+// The address changes before React renders the other screen.
+function history(pathname: string) { act(() => { window.location.pathname = pathname; window.dispatchEvent(new PopStateEvent("popstate")); }); }
 function transition(name: string) { const event = new Event(name); Object.defineProperty(event, "persisted", { value: true }); act(() => { window.dispatchEvent(event); }); }
 
 it("P2-D-SESSION verifies focus without losing a valid user's draft", async () => {
@@ -123,4 +126,28 @@ it("P2-D-SESSION an unverified boundary cannot be dismissed with Escape", async 
   fireEvent(dialog, cancel);
   expect(cancel.defaultPrevented).toBe(true);
   expect(within(dialog).getByRole("button", { name: "Retry verification" })).toBeInTheDocument();
+});
+
+it("P2-D-SESSION browser history navigation verifies access before showing a cached screen", async () => {
+  api.get.mockResolvedValueOnce(result({ ...me, memberships: [{ ...me.memberships[0], role: "member" }] }));
+  mount(); history("/en/billing");
+  expect(screen.getByRole("dialog", { name: "Session verification" })).toHaveAttribute("open");
+  expect(await screen.findByRole("button", { name: "Reload page" })).toBeInTheDocument();
+});
+
+it("P2-D-SESSION history navigation to another organization restarts the interrupted verification", async () => {
+  const both = { ...me, memberships: [...me.memberships, { ...me.memberships[0], organizationID: "00000000-0000-0000-0000-0000000000a2", name: "Beta", slug: "beta" }] };
+  api.get.mockReturnValueOnce(new Promise(() => {}));
+  api.get.mockResolvedValue(result(both));
+  const view = mount(both); history("/en/billing");
+  api.organization = both.memberships[1].organizationID;
+  view.rerender(shell(both));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Session verification" })).not.toBeInTheDocument());
+  expect(api.get).toHaveBeenCalledTimes(2);
+});
+
+it("P2-D-SESSION a link inside the same screen keeps focus and starts no verification", () => {
+  mount(); history("/en/dashboard");
+  expect(api.get).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Session verification" })).not.toBeInTheDocument();
 });
