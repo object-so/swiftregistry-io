@@ -124,9 +124,7 @@ final class DemotedOwnerWebhookDBTests: OperatorDBTestCase {
                 XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store", label)
                 XCTAssertTrue(response.headers[.setCookie].isEmpty, label)
             }
-            // The role matrix (B10) and the store disagree about a member reading mirrors, so this test does not pin that route.
-            readable.remove("GET api/orgs/:id/mirrors")
-            XCTAssertEqual(readable, Set(["analytics", "integrations/jfrog", "notifications", "packages", "scopes",
+                        XCTAssertEqual(readable, Set(["analytics", "integrations/jfrog", "mirrors", "notifications", "packages", "scopes",
                                           "signing/certificates", "signing/trust-roots"].map { "GET api/orgs/:id/" + $0 }))
             let after = try await AuditEvent.query(on: app.db).count()
             XCTAssertEqual(after, audits)

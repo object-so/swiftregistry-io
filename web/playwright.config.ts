@@ -21,7 +21,8 @@ if (!process.env.TEST_WORKER_INDEX) {
   const run = `${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? process.pid}`;
   const directory = mkdtempSync(join(realpathSync(tmpdir()), `sr-e2e-${run}-`));
   process.env.E2E_RUN_DIR = process.env.TMPDIR = directory;
-  process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
+  // 여기서 던지면 Playwright가 뒤에 등록한 종료 처리(웹 서버 정리)가 실행되지 않는다.
+  process.on("exit", () => { try { rmSync(directory, { recursive: true, force: true }); } catch { /* 남은 디렉터리는 다음 실행과 이름이 겹치지 않는다 */ } });
   // Playwright는 SIGINT에서만 웹 서버를 정리한다. 다른 종료 신호도 같은 경로로 보낸다.
   for (const signal of ["SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.kill(process.pid, "SIGINT"));
 }

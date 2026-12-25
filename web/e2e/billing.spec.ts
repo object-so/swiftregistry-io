@@ -18,7 +18,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).billing;
       const title = page.getByRole("heading", { name: t.title, exact: true });
       await useScreen(page, { theme, width, height });
-      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-${locale}-${theme}-${width}`, domain: "127.0.0.1", path: "/" }]);
+      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-${locale}-${theme}-${width}-${testInfo.retry}`, domain: "127.0.0.1", path: "/" }]);
       await page.route("https://js.tosspayments.com/**", route => route.abort());
       await page.goto(`/${locale}/billing`);
       await expectVariant(page, locale, theme);
@@ -113,7 +113,7 @@ for (const { locale, theme, width, height } of screenCases) {
     test(`${locale} invoice explicit confirmation ${theme} ${width}x${height} ${pending ? "pending" : "settled"}: callback privacy and read-only restoration`, async ({ page }, testInfo) => {
       const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).billing;
       await useScreen(page, { theme, width, height });
-      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-invoice-${locale}-${theme}-${width}-${pending ? "pending" : "settled"}`, domain: "127.0.0.1", path: "/" }]);
+      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-invoice-${locale}-${theme}-${width}-${testInfo.retry}-${pending ? "pending" : "settled"}`, domain: "127.0.0.1", path: "/" }]);
       await page.route("https://js.tosspayments.com/**", route => route.abort());
       await page.goto(`/${locale}/billing?org=${orgId}`);
       const invoiceLink = page.getByRole("link", { name: t.confirmInvoiceAction, exact: true });
