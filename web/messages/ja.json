@@ -1208,7 +1208,7 @@
     "models": [
       {
         "t": "Enterprise Cloud",
-        "d": "専用隔離テナント、顧客ドメイン、専用ストレージ/DB、SSO/SCIM、監査ログ、SLA。"
+        "d": "専用隔離テナント、顧客ドメイン、専用ストレージ/DB、SSO/SCIM（計画）、監査ログ、SLA。"
       },
       {
         "t": "Enterprise Cloud + PrivateLink",
@@ -1269,11 +1269,11 @@
       "SSO / SAML / OIDC",
       "SCIM（計画）",
       "IP許可リスト",
-      "PrivateLink",
-      "プライベートDNS",
-      "顧客管理キー",
-      "専用ストレージ/DB",
-      "JFrog連携",
+      "PrivateLink（計画）",
+      "プライベートDNS（計画）",
+      "顧客管理キー（計画）",
+      "専用ストレージ/DB（計画）",
+      "JFrog連携（計画）",
       "GitHub Enterprise連携",
       "内部Gitミラー",
       "SIEMエクスポート",

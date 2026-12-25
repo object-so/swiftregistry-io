@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getDictionary, defaultLocale, isLocale } from "@/lib/i18n";
+import { publicHref } from "@/lib/urls";
 
 // 요청 경로의 첫 세그먼트로 로케일을 판별해 404 본문을 렌더한다.
 // [locale]/not-found(셸 안)와 root app/not-found(자체 html/body)가 공유 — 둘 다 요청 로케일 유지.
@@ -24,13 +25,13 @@ export default function NotFoundContent({ as: Root = "main" }: { as?: "main" | "
         <p className="mt-3 text-md leading-relaxed text-ink-2">{t.body}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           <Link
-            href={`/${locale}`}
+            href={publicHref(`/${locale}`)}
             className="rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {t.home}
           </Link>
           <Link
-            href={`/${locale}/status`}
+            href={publicHref(`/${locale}/status`)}
             className="rounded-lg border border-line px-5 py-2.5 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
           >
             {t.status}

@@ -1208,7 +1208,7 @@
     "models": [
       {
         "t": "Enterprise Cloud",
-        "d": "Dedicated isolated tenant, customer domain, dedicated storage/DB, SSO/SCIM, audit logs, SLA."
+        "d": "Dedicated isolated tenant, customer domain, dedicated storage/DB, SSO/SCIM (planned), audit logs, SLA."
       },
       {
         "t": "Enterprise Cloud + PrivateLink",
@@ -1269,11 +1269,11 @@
       "SSO / SAML / OIDC",
       "SCIM (planned)",
       "IP allowlist",
-      "PrivateLink",
-      "Private DNS",
-      "Customer-managed keys",
-      "Dedicated storage/DB",
-      "JFrog integration",
+      "PrivateLink (planned)",
+      "Private DNS (planned)",
+      "Customer-managed keys (planned)",
+      "Dedicated storage/DB (planned)",
+      "JFrog integration (planned)",
       "GitHub Enterprise Server",
       "Internal Git mirror",
       "SIEM export",

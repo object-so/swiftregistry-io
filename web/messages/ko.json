@@ -1208,7 +1208,7 @@
     "models": [
       {
         "t": "Enterprise Cloud",
-        "d": "전용 격리 테넌트, 고객 도메인, 전용 스토리지/DB, SSO/SCIM, 감사 로그, SLA."
+        "d": "전용 격리 테넌트, 고객 도메인, 전용 스토리지/DB, SSO/SCIM (계획), 감사 로그, SLA."
       },
       {
         "t": "Enterprise Cloud + PrivateLink",
@@ -1269,11 +1269,11 @@
       "SSO / SAML / OIDC",
       "SCIM (계획)",
       "IP 허용 목록",
-      "PrivateLink",
-      "프라이빗 DNS",
-      "고객 관리형 키",
-      "전용 스토리지/DB",
-      "JFrog 연동",
+      "PrivateLink (계획)",
+      "프라이빗 DNS (계획)",
+      "고객 관리형 키 (계획)",
+      "전용 스토리지/DB (계획)",
+      "JFrog 연동 (계획)",
       "GitHub Enterprise 연동",
       "내부 Git 미러",
       "SIEM 내보내기",
