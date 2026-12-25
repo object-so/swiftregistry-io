@@ -131,11 +131,13 @@ struct RecoveryAdmissionWorker: Sendable {
         }
     }
 
-    /// 10분 안에 발급했거나 1시간 안에 5번 발급했으면 다시 보내지 않는다(DB 기준).
+    /// 10분 안에 발급한 미사용 링크가 있거나 1시간 안에 5번 발급했으면 다시 보내지 않는다(DB 기준).
+    /// 발송에 실패한 토큰은 폐기되므로 바로 다시 요청할 수 있고, 시간당 횟수에는 포함된다.
     static func allowsIssue(userID: UUID, purpose: AccountActionPurpose, on database: any Database, now: Date = Date()) async throws -> Bool {
         let recent = AccountActionToken.query(on: database).filter(\.$user.$id == userID).filter(\.$purpose == purpose)
-        let lastHour = try await recent.copy().filter(\.$issuedAt > now.addingTimeInterval(-3600)).all(\.$issuedAt)
-        return lastHour.count < hourlyLimit && !lastHour.contains { $0 > now.addingTimeInterval(-cooldown) }
+        let lastHour = try await recent.filter(\.$issuedAt > now.addingTimeInterval(-3600)).all()
+        return lastHour.count < hourlyLimit
+            && !lastHour.contains { $0.consumedAt == nil && $0.issuedAt > now.addingTimeInterval(-cooldown) }
     }
 }
 

@@ -91,6 +91,23 @@ final class MailSendingTests: XCTestCase {
             for (step, digit) in zip(1...4, "bcde") { try await issue(at: TimeInterval(step * 601), digit: digit) }
             let atHourlyLimit = try await allows(.passwordReset, at: 5 * 601)
             XCTAssertFalse(atHourlyLimit)
+            // 발송에 실패해 폐기한 토큰은 재발송 간격을 만들지 않지만 시간당 횟수에는 남는다.
+            struct SendFailure: Error {}
+            let outbox = Outbox(), hasher = try TokenHasher(pepper: "mail-retry-fixture-pepper")
+            func worker(failing: Bool) throws -> RecoveryAdmissionWorker {
+                let delivery = AccountActionDelivery(actions: store, tokens: hasher, links: try AccountActionLinks(appOrigin: "https://app.example.test")) {
+                    await outbox.append($0)
+                    if failing { throw SendFailure() }
+                }
+                return RecoveryAdmissionWorker(database: app.db, delivery: delivery, logger: app.logger)
+            }
+            for failing in [true, false, false] { try await worker(failing: failing).run(.emailVerification(userID: id)) }
+            let attempts = await outbox.messages.count
+            XCTAssertEqual(attempts, 2)
+            try await AccountActionToken.query(on: app.db).filter(\.$purpose == .emailVerification).set(\.$consumedAt, to: Date()).update()
+            for _ in 0..<5 { try await worker(failing: true).run(.emailVerification(userID: id)) }
+            let capped = await outbox.messages.count
+            XCTAssertEqual(capped, RecoveryAdmissionWorker.hourlyLimit)
             try await app.autoRevert()
             try await app.asyncShutdown()
         } catch {
