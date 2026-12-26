@@ -7,7 +7,7 @@ beforeEach(() => vi.stubEnv("API_INTERNAL_URL", "http://api:8080"));
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 it("uses the complete validated feed for presence and absence, including an empty feed", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed([])));
-  expect(await checkIncidentDocument("fixture-1", "en", "203.0.113.1")).toEqual({ kind: "present" });
+  expect(await checkIncidentDocument("fixture-1", "en", "203.0.113.1")).toEqual({ kind: "present", incident });
   expect(await checkIncidentDocument("missing", "en", "203.0.113.1")).toEqual({ kind: "notFound" });
   expect(await checkIncidentDocument("missing", "en", "203.0.113.1")).toEqual({ kind: "notFound" });
 });

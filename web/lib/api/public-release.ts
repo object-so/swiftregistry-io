@@ -105,7 +105,7 @@ function publicClient(locale: string, callerSignal?: AbortSignal) {
   return { base, client, close() { clearTimeout(deadline); callerSignal?.removeEventListener("abort", abort); } };
 }
 
-export async function getPublicRelease(scope: string, name: string, version: string, locale: string, signal?: AbortSignal, initialMetadata?: unknown): Promise<PublicReleaseResult> {
+export async function getPublicRelease(scope: string, name: string, version: string, locale: string, signal?: AbortSignal, initialMetadata?: unknown, manifestFetch?: (request: Request) => Promise<Response>): Promise<PublicReleaseResult> {
   if (signal?.aborted) return { kind: "aborted" };
   if (![scope, name, version].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
   let close: (() => void) | undefined;
@@ -129,7 +129,7 @@ export async function getPublicRelease(scope: string, name: string, version: str
     }
     const [canonicalScope, canonicalName] = data.id.split(".");
     const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", {
-      params: { path: { scope: canonicalScope, name: canonicalName, version: data.version } }, parseAs: "text",
+      params: { path: { scope: canonicalScope, name: canonicalName, version: data.version } }, parseAs: "text", ...(manifestFetch ? { fetch: manifestFetch } : {}),
       headers: { Accept: "application/vnd.swift.registry.v1+swift" } });
     if (manifest.response.status === 429) return readRateLimit(manifest.response, manifest.error);
     const missingManifest = manifest.response.status === 404 && readDomainProblem(manifest.response, manifest.error) === "notFound";

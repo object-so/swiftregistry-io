@@ -1,3 +1,4 @@
+import { tokenChoices } from "@/lib/api/initial-dashboard";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -32,7 +33,10 @@ export default async function TokensPage({
 
   const orgs = await getMyOrgs(locale);
   const ownerOrg = ownerOrganizationForPage(orgs, (await searchParams).org, locale, "tokens");
-  const tokens = ownerOrg ? await getTokensForOrg(ownerOrg.id, locale) : [];
+  const [tokens, choices] = await Promise.all([
+    ownerOrg ? getTokensForOrg(ownerOrg.id, locale) : [],
+    ownerOrg ? tokenChoices(locale, ownerOrg) : undefined,
+  ]);
 
   return (
     <>
@@ -51,6 +55,8 @@ export default async function TokensPage({
               key={`${locale}:${ownerOrg.id}`}
               locale={locale}
               orgId={ownerOrg.id}
+              initialPackages={choices?.packages}
+              initialAccounts={choices?.accounts}
               initial={tokens.map((tok) => ({
                 id: tok.id,
                 name: tok.name,

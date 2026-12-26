@@ -1,11 +1,36 @@
 import type { ReleaseMetadata, PublicReleaseListResult } from "./public-release";
 import { isIP } from "node:net";
 import { isLocale } from "@/lib/i18n";
-import { boundedResponse, mediaType, readDomainProblem, readRateLimit, safeSegment, validMetadata, readReleaseList } from "./public-release";
+import { getPublicRelease, boundedResponse, mediaType, readDomainProblem, readRateLimit, safeSegment, validMetadata, readReleaseList } from "./public-release";
 
 export type ReleaseDocumentResult = { kind: "present"; metadata?: ReleaseMetadata; list?: Extract<PublicReleaseListResult, { kind: "found" }> }
   | { kind: "notFound" | "gone" | "unavailable" }
   | { kind: "rateLimited"; retryAfter: number | null };
+
+function internalOrigin(locale: string, clientIP: string | null) {
+  if (!isLocale(locale) || !clientIP || clientIP !== clientIP.trim() || clientIP.includes("%") || !isIP(clientIP)) return null;
+  const raw = process.env.API_INTERNAL_URL;
+  if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) return null;
+  try {
+    const base = new URL(raw);
+    return base.username || base.password || base.port === "0" ? null : base;
+  } catch { return null; }
+}
+
+// Reuse the public registry decoder and deadline. Only the manifest transport changes on the server.
+export async function readReleaseForHTML(metadata: ReleaseMetadata, locale: string, clientIP: string | null) {
+  const base = internalOrigin(locale, clientIP);
+  if (!base || !clientIP) return { kind: "unavailable" } as const;
+  const [scope, name] = metadata.id.split(".");
+  return getPublicRelease(scope, name, metadata.version, locale, undefined, metadata, request => {
+    const target = new URL(base);
+    target.pathname = new URL(request.url).pathname;
+    return fetch(target, {
+      method: "GET", credentials: "omit", cache: "no-store", redirect: "error", signal: request.signal,
+      headers: { Accept: "application/vnd.swift.registry.v1+swift", "Accept-Language": locale, "X-Forwarded-For": clientIP },
+    });
+  });
+}
 
 // IP syntax is not trust: the private ingress must replace external forwarding headers.
 type DocumentFailure = Exclude<ReleaseDocumentResult, { kind: "present" }>;
@@ -14,14 +39,11 @@ async function checkDocument<T>(segments: string[], locale: string, clientIP: st
   handleError?: (response: Response, body: unknown) => T,
 ): Promise<T | DocumentFailure> {
   if (!segments.every(safeSegment)) return { kind: "notFound" };
-  if (!isLocale(locale) || !clientIP || clientIP !== clientIP.trim() || clientIP.includes("%") || !isIP(clientIP)) return { kind: "unavailable" };
+  const base = internalOrigin(locale, clientIP);
+  if (!base || !clientIP) return { kind: "unavailable" };
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 10_000);
   try {
-    const raw = process.env.API_INTERNAL_URL;
-    if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) return { kind: "unavailable" };
-    const base = new URL(raw);
-    if (base.username || base.password || base.port === "0") return { kind: "unavailable" };
     const url = new URL(`/${segments.map(encodeURIComponent).join("/")}`, base);
     if (query) url.search = query.toString();
     const response = await fetch(url, {

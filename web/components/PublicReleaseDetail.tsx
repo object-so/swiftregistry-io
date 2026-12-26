@@ -10,18 +10,19 @@ import { Badge } from "./Badge";
 import { CodeBlock } from "./CodeBlock";
 import NotFoundContent from "./NotFoundContent";
 
-export type PublicReleaseDetailProps = { locale: Locale; scope: string; name: string; version: string; initialOutcome?: ReleaseDocumentResult };
+export type PublicReleaseDetailProps = { locale: Locale; scope: string; name: string; version: string; initial?: PublicReleaseResult; initialOutcome?: ReleaseDocumentResult };
 type ReadState = { kind: "loading" } | PublicReleaseResult | ReleaseDocumentResult;
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent";
 
 export function PublicReleaseDetail(props: PublicReleaseDetailProps) {
   return <ReleasePanel key={JSON.stringify([props.locale, props.scope, props.name, props.version])} {...props} />;
 }
-function ReleasePanel({ locale, scope, name, version, initialOutcome }: PublicReleaseDetailProps) {
+function ReleasePanel({ locale, scope, name, version, initial, initialOutcome }: PublicReleaseDetailProps) {
   const t = getDictionary(locale), copy = t.releaseDetail;
-  const [state, setState] = useState<ReadState>(initialOutcome && initialOutcome.kind !== "present" ? initialOutcome : { kind: "loading" });
+  const [state, setState] = useState<ReadState>(initial ?? (initialOutcome && initialOutcome.kind !== "present" ? initialOutcome : { kind: "loading" }));
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (initial && attempt === 0) { setState(initial); return; }
     if (initialOutcome && initialOutcome.kind !== "present" && attempt === 0) { setState(initialOutcome); return; }
     const controller = new AbortController(); let active = true;
     setState({ kind: "loading" });
@@ -33,7 +34,7 @@ function ReleasePanel({ locale, scope, name, version, initialOutcome }: PublicRe
     };
     void load();
     return () => { active = false; controller.abort(); };
-  }, [scope, name, version, locale, attempt, initialOutcome]);
+  }, [scope, name, version, locale, attempt, initial, initialOutcome]);
 
   if (state.kind === "notFound") return <NotFoundContent />;
   const release = state.kind === "found" ? state.release : undefined;

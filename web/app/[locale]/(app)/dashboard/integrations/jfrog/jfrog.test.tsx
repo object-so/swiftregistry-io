@@ -13,7 +13,9 @@ const { get, post, remove, session, orgs, redirect } = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), remove: vi.fn(), session: vi.fn(), orgs: vi.fn(), redirect: vi.fn(),
 }));
 vi.mock("@/lib/api/client", () => ({ createManagementClient: () => ({ GET: get, POST: post, DELETE: remove }) }));
-vi.mock("@/lib/auth/session", () => ({ getSessionUser: session }));
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: session,
+  authenticatedGet: async (path: string) => Response.json(path.endsWith("/config") ? preview : path.endsWith("/sync") ? { state: "idle" } : [item]),
+}));
 vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: orgs }));
 vi.mock("next/navigation", () => ({ redirect }));
 const assign = vi.fn();
@@ -49,6 +51,7 @@ describe("JFrog dashboard", () => {
     render(await JFrogPage({ params: Promise.resolve({ locale }), searchParams: Promise.resolve({ org: org.id }) }));
     expect(screen.getByRole("heading", { level: 1, name: dictionary.jfrogIntegration.title })).toBeInTheDocument();
     expect(await screen.findByText(preview.registries)).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
     // 안내 문구는 API 의 (한국어 고정) 문자열이 아니라 화면 언어의 문구로 만든다.
     expect(screen.getByText(dictionary.jfrogIntegration.credentialHints.environmentVariable.replace("{name}", "JFROG_TOKEN"))).toBeInTheDocument();
     expect(screen.queryByText(preview.credentialHint)).not.toBeInTheDocument();

@@ -1,4 +1,5 @@
 "use client";
+import type { Initial, ReleaseData } from "@/lib/api/initial-signing";
 import { useEffect, useState } from "react";
 import type { components } from "@/lib/api/management";
 import type { Dictionary } from "@/lib/i18n";
@@ -13,7 +14,9 @@ export function ReleaseSignature({
   name,
   version,
   labels: t,
+  initial,
 }: {
+  initial?: Initial<ReleaseData>;
   locale: string;
   org: string;
   scope: string;
@@ -21,11 +24,17 @@ export function ReleaseSignature({
   version: string;
   labels: Dictionary["signingUI"];
 }) {
-  const [data, setData] = useState<components["schemas"]["ReleaseSignature"] | null>(null),
-    [error, setError] = useState("");
-  const [inventory, setInventory] = useState<components["schemas"]["ReleaseProvenanceInventory"] | null>();
+  const seed = initial && "value" in initial ? initial.value : undefined;
+  const [data, setData] = useState<components["schemas"]["ReleaseSignature"] | null>(seed?.signature ?? null),
+    [error, setError] = useState(initial && "status" in initial ? signingError(initial.status, t, locale) : "");
+  const [inventory, setInventory] = useState<components["schemas"]["ReleaseProvenanceInventory"] | null | undefined>(seed?.inventory);
   const proofPath = "/api/orgs/" + [org, "packages", scope, name, "releases", version, "provenance"].map(encodeURIComponent).join("/");
   useEffect(() => {
+    if (initial) {
+      setData(seed?.signature ?? null); setInventory(seed?.inventory);
+      setError("status" in initial ? signingError(initial.status, t, locale) : "");
+      return;
+    }
     let active = true;
     const client = createManagementClient(locale);
     const params = { path: { id: org, scope, name, version } };
@@ -51,7 +60,7 @@ export function ReleaseSignature({
     return () => {
       active = false;
     };
-  }, [locale, org, scope, name, version, t]);
+  }, [locale, org, scope, name, version, t, initial]);
   return (
     <div className="mt-6 space-y-4">
       {error ? (

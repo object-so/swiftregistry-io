@@ -3,6 +3,7 @@ import { getDictionary } from "@/lib/i18n";
 import { MinimalHeader } from "@/components/MinimalHeader";
 
 /// 인증/온보딩 셸(#235, 디자인 `chromeMinimal`) — 공개 Header/Footer 대신 미니멀 톱바만.
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export default async function AuthLayout({

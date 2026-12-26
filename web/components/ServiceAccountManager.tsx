@@ -26,7 +26,8 @@ const field = "mt-2 block min-h-11 w-full rounded-lg border border-line bg-canva
 const validName = (value: string) => [...value].length > 0 && [...value].length <= 100 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
 const expiry = (days: string) => days === "30" ? undefined : new Date(Date.now() + Number(days) * 86400000).toISOString();
 
-export function ServiceAccountManager({ locale, orgID, packages, packageState, onReloadPackages, labels: t, copyLabels, onAccessLost }: {
+export function ServiceAccountManager({ locale, orgID, packages, packageState, onReloadPackages, labels: t, copyLabels, onAccessLost, initial }: {
+  initial?: Account[] | null;
   locale: string; orgID: string; packages: Package[]; packageState: "loading" | "ready" | "error";
   onReloadPackages: () => Promise<void>; labels: ServiceAccountLabels;
   copyLabels: { copy: string; copied: string; failed: string; region: string };
@@ -38,13 +39,13 @@ export function ServiceAccountManager({ locale, orgID, packages, packageState, o
   const confirmationPanel = useRef<HTMLDivElement>(null), returnFocus = useRef<HTMLElement | null>(null);
   const alive = useRef(true), epoch = useRef(0), pending = useRef(false), mayFocus = useRef(true);
   const focus = useRef<"heading" | "name" | "rename" | "copy" | "error" | "return" | "confirm" | null>(null);
-  const [accounts, setAccounts] = useState<Account[] | null>(null), [revision, setRevision] = useState(0);
+  const [accounts, setAccounts] = useState<Account[] | null>(initial ?? null), [revision, setRevision] = useState(0);
   const [openID, setOpenID] = useState<string | null>(null), [credentials, setCredentials] = useState<Credential[] | null>(null);
   const [credentialRevision, setCredentialRevision] = useState(0), [name, setName] = useState("");
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null), [issueFor, setIssueFor] = useState<string | null>(null);
   const [selected, setSelected] = useState<Record<string, Permission>>({}), [days, setDays] = useState("30"), [overlap, setOverlap] = useState("0");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null), [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null), [needsRefresh, setNeedsRefresh] = useState(false), [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<Feedback | null>(initial === null ? { where: "accounts", text: t.error } : null), [needsRefresh, setNeedsRefresh] = useState(false), [message, setMessage] = useState("");
   const [secret, setSecret] = useState<{ account: string; credentialID: string; value: string } | null>(null);
   const base = `/api/orgs/${encodeURIComponent(orgID)}/service-accounts`;
   useOrganizationDraft(busy || name !== "" || rename !== null || issueFor !== null || confirmation !== null || secret !== null);
@@ -64,13 +65,14 @@ export function ServiceAccountManager({ locale, orgID, packages, packageState, o
     return () => { alive.current = false; epoch.current++; document.removeEventListener("focusin", outside); document.removeEventListener("pointerdown", outside); };
   }, []);
   useEffect(() => {
+    if (initial !== undefined && revision === 0) return;
     let active = true;
     accountRequest<Account[]>(locale, base).then(value => {
       if (!Array.isArray(value) || value.some(row => typeof row.id !== "string" || typeof row.name !== "string" || typeof row.disabled !== "boolean")) throw new ApiError(502, undefined);
       if (active) setAccounts(value);
     }).catch(failure => { if (active && !loseAccess(failure)) setFeedback({ where: "accounts", text: t.error }); });
     return () => { active = false; };
-  }, [locale, base, revision, t.error, loseAccess]);
+  }, [locale, base, initial, revision, t.error, loseAccess]);
   useEffect(() => {
     if (!openID) return;
     let active = true;

@@ -1,10 +1,10 @@
 import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { notFound } from "next/navigation";
+import { publicDocumentMiss } from "@/lib/public-document-miss";
 import { defaultLocale, getDictionary, isLocale } from "@/lib/i18n";
 import { PublicReleaseDetail } from "@/components/PublicReleaseDetail";
-import { checkReleaseDocument } from "@/lib/api/release-document";
+import { checkReleaseDocument, readReleaseForHTML } from "@/lib/api/release-document";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -15,8 +15,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 export default async function ReleasePage({ params }: Params) {
   const { locale, scope, name, version } = await params;
+  const requestHeaders = await headers();
   const selectedLocale = isLocale(locale) ? locale : defaultLocale;
-  const outcome = await checkReleaseDocument(scope, name, version, selectedLocale, (await headers()).get("x-forwarded-for"));
-  if (outcome.kind === "notFound") notFound();
-  return <PublicReleaseDetail locale={selectedLocale} scope={scope} name={name} version={version} initialOutcome={outcome} />;
+  const clientIP = requestHeaders.get("x-forwarded-for");
+  const outcome = await checkReleaseDocument(scope, name, version, selectedLocale, clientIP);
+  if (outcome.kind === "notFound") return publicDocumentMiss(selectedLocale, requestHeaders);
+  const initial = outcome.kind === "present" && outcome.metadata
+    ? await readReleaseForHTML(outcome.metadata, selectedLocale, clientIP) : undefined;
+  return <PublicReleaseDetail locale={selectedLocale} scope={scope} name={name} version={version} initial={initial} initialOutcome={initial ? undefined : outcome} />;
 }

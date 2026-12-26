@@ -1,6 +1,7 @@
+import { authenticatedGet } from "@/lib/auth/session";
 import { beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/auth/session", () => ({ getSessionUser: vi.fn() }));
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: vi.fn(), authenticatedGet: vi.fn(async () => Response.json([])) }));
 vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: vi.fn() }));
 vi.mock("@/lib/api/tokens", () => ({ getTokensForOrg: vi.fn() }));
 vi.mock("@/components/TokenManager", () => ({ TokenManager: () => null }));
@@ -32,6 +33,9 @@ it("P2-D-URL-OWNER: loads the explicit URL organization instead of the first own
   const props = { params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve({ org: beta.id }) };
   await TokensPage(props);
   expect(getTokensForOrg).toHaveBeenCalledExactlyOnceWith(beta.id, "en");
+  expect(vi.mocked(authenticatedGet).mock.calls).toEqual([
+    [`/api/orgs/${beta.id}/packages`], [`/api/orgs/${beta.id}/service-accounts`],
+  ]);
 });
 
 it("P2-D-URL-MEMBER: never substitutes another owner organization for the selected member organization", async () => {
@@ -40,4 +44,5 @@ it("P2-D-URL-MEMBER: never substitutes another owner organization for the select
   try { await TokensPage(props); }
   catch (error) { expect(error).toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT|NEXT_HTTP_ERROR_FALLBACK/) }); }
   expect(getTokensForOrg).not.toHaveBeenCalled();
+  expect(authenticatedGet).not.toHaveBeenCalled();
 });

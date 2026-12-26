@@ -13,12 +13,10 @@ import { Button } from "./Button";
 import { Badge, type BadgeStatus } from "./Badge";
 import { useOrganizationDraft } from "./OrganizationDraft";
 
-type Certificate = components["schemas"]["SigningCertificate"];
+import type { CertificateRow as Certificate, RootRow as Root, SigningView as View, Initial, SigningLists } from "@/lib/api/initial-signing";
 type Approval = components["schemas"]["SigningCertificateRequest"];
-type Root = components["schemas"]["SigningTrustRoot"];
 type Policy = components["schemas"]["PackageSigningPolicy"];
 type Labels = Dictionary["signingUI"];
-type View = "overview" | "certificates" | "trustRoots";
 const inputClass =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent";
 const statusColor: Record<Certificate["status"], BadgeStatus> = {
@@ -32,7 +30,7 @@ const severityColor: Record<Certificate["diagnostic"]["severity"], BadgeStatus> 
   오류: "error",
 };
 export function signingError(status: number, t: Labels, locale: string) {
-  if (status === 401) window.location.assign(`/${locale}/login`);
+  if (status === 401 && typeof window !== "undefined") window.location.assign(`/${locale}/login`);
   return status === 404
     ? t.errors.notFound
     : status === 409
@@ -47,7 +45,9 @@ export function SigningManager({
   orgs,
   view,
   initialOrg,
+  initial,
 }: {
+  initial?: Initial<SigningLists>;
   locale: string;
   labels: Labels;
   orgs: OrgMembership[];
@@ -61,19 +61,20 @@ export function SigningManager({
   return (
     <div className="mt-8 space-y-6">
       <p className="text-sm text-ink-2">{t.organization}: <span className="font-semibold text-ink">{org.name}</span></p>
-      <Workspace key={org.id} org={org} locale={locale} t={t} view={view} />
+      <Workspace initial={initial} key={org.id} org={org} locale={locale} t={t} view={view} />
     </div>
   );
 }
-function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: string; t: Labels; view: View }) {
-  const [certs, setCerts] = useState<Certificate[]>([]),
-    [roots, setRoots] = useState<Root[]>([]);
-  const [requests, setRequests] = useState<Approval[]>([]);
+function Workspace({ org, locale, t, view, initial }: { initial?: Initial<SigningLists>; org: OrgMembership; locale: string; t: Labels; view: View }) {
+  const seed = initial && "value" in initial ? initial.value : undefined;
+  const [certs, setCerts] = useState<Certificate[]>(seed?.certificates ?? []),
+    [roots, setRoots] = useState<Root[]>(seed?.roots ?? []);
+  const [requests, setRequests] = useState<Approval[]>(seed?.requests ?? []);
   const [draft, setDraft] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(true),
+  const [ready, setReady] = useState(Boolean(seed));
+  const [loading, setLoading] = useState(!initial),
     [pending, setPending] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(initial && "status" in initial ? signingError(initial.status, t, locale) : "");
   useOrganizationDraft(draft || pending);
   const owner = org.role === "owner";
   // 화면에 필요한 목록만 읽는다 — 인증서 화면이 신뢰 루트 조회의 실패 때문에 가려지지 않게.
@@ -93,6 +94,12 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     return null;
   }
   useEffect(() => {
+    if (initial) {
+      setCerts(seed?.certificates ?? []); setRoots(seed?.roots ?? []); setRequests(seed?.requests ?? []);
+      setReady(Boolean(seed)); setLoading(false);
+      setError("status" in initial ? signingError(initial.status, t, locale) : "");
+      return;
+    }
     let active = true;
     load()
       .then((status) => {
@@ -111,7 +118,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     };
     // load 는 아래 의존성으로만 달라진다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org.id, locale, t, view]);
+  }, [org.id, locale, t, view, initial]);
   async function refresh() {
     // 같은 키의 모든 인증서 상태가 바뀌므로 서버에서 목록을 다시 조회한다.
     setCerts([]);

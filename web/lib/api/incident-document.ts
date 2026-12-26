@@ -1,13 +1,22 @@
 import { isIP } from "node:net";
 import { isLocale, type Locale } from "@/lib/i18n";
-import { boundedJSON, parsePublicIncidentFeed } from "./public-incidents";
+import { boundedJSON, parsePublicIncidentFeed, type PublicIncident } from "./public-incidents";
 
 export type IncidentDocumentFailure = { kind: "unavailable" } | { kind: "rateLimited"; retryAfter: number | null };
-type DocumentResult = { kind: "present" } | { kind: "notFound" } | IncidentDocumentFailure;
+type DocumentResult = { kind: "present"; incident: PublicIncident } | { kind: "notFound" } | IncidentDocumentFailure;
 
 // The private web ingress must replace forwarding headers; IP syntax alone does not establish trust.
 export async function checkIncidentDocument(id: string, locale: Locale, clientIP: string | null): Promise<DocumentResult> {
   if (!id || id.length > 64 || id === "." || id === ".." || /[\s\u0000-\u001f\u007f\\/%?#]/.test(id)) return { kind: "notFound" };
+  const feed = await readIncidentHistory(locale, clientIP);
+  if (feed.kind !== "found") return feed;
+  const incident = feed.value.find(item => item.id === id);
+  return incident ? { kind: "present", incident } : { kind: "notFound" };
+}
+
+export async function readIncidentHistory(locale: Locale, clientIP: string | null): Promise<
+  { kind: "found"; value: PublicIncident[] } | IncidentDocumentFailure
+> {
   if (!isLocale(locale) || !clientIP || clientIP !== clientIP.trim() || clientIP.includes("%") || !isIP(clientIP)) return { kind: "unavailable" };
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 10_000);
@@ -33,7 +42,7 @@ export async function checkIncidentDocument(id: string, locale: Locale, clientIP
     }
     const incidents = parsePublicIncidentFeed(await boundedJSON(response));
     if (!incidents) return { kind: "unavailable" };
-    return { kind: incidents.some(incident => incident.id === id) ? "present" : "notFound" };
+    return { kind: "found", value: incidents };
   } catch { return { kind: "unavailable" }; }
   finally { clearTimeout(deadline); }
 }

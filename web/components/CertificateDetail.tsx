@@ -1,4 +1,5 @@
 "use client";
+import type { Initial } from "@/lib/api/initial-signing";
 import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -8,20 +9,26 @@ import { dashboardRequest, type CertificateDetail as Detail } from "@/lib/api/da
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { useOrganizationDraft } from "./OrganizationDraft";
-export function CertificateDetail({ id, orgs, orgID, locale, t }: { id: string; orgs: OrgMembership[]; orgID?: string; locale: string; t: Dictionary["signingUI"] }) {
+export function CertificateDetail({ id, orgs, orgID, locale, t, initial }: { initial?: Initial<Detail>; id: string; orgs: OrgMembership[]; orgID?: string; locale: string; t: Dictionary["signingUI"] }) {
   const [selected, setSelected] = useState(orgs.find(org => org.id === orgID)?.id ?? orgs[0]?.id ?? "");
-  const [certificate, setCertificate] = useState<Detail | null>(null), [error, setError] = useState("");
+  const [certificate, setCertificate] = useState<Detail | null>(initial && "value" in initial ? initial.value : null),
+    [error, setError] = useState(initial && "status" in initial ? t.errors.server : "");
   const [tab, setTab] = useState("overview"), [confirm, setConfirm] = useState(false), [pending, setPending] = useState(false);
   const [reason, setReason] = useState("");
   useOrganizationDraft(confirm || pending);
   const dialog = useRef<HTMLDialogElement>(null);
   const path = `/api/orgs/${encodeURIComponent(selected)}/signing/certificates/${encodeURIComponent(id)}`;
   useEffect(() => {
+    if (initial && selected === orgID) {
+      setCertificate("value" in initial ? initial.value : null);
+      setError("status" in initial ? t.errors.server : "");
+      return;
+    }
     let active = true;
     setCertificate(null); setError(""); setConfirm(false);
     if (selected) dashboardRequest<Detail>(locale, path).then(data => { if (active) setCertificate(data); }).catch(() => { if (active) setError(t.errors.server); });
     return () => { active = false; };
-  }, [selected, locale, path, t.errors.server]);
+  }, [selected, orgID, initial, locale, path, t.errors.server]);
   useEffect(() => { if (confirm) dialog.current?.showModal(); }, [confirm]);
   async function revoke() {
     if (pending || !reason.trim()) return;

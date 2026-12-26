@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getDictionary, type Dictionary } from "@/lib/i18n";
 import { ApiError, createManagementClient } from "@/lib/api/client";
+import { NoScriptNotice } from "./NoScriptNotice";
 import { Button } from "./Button";
 
 type Mode = "forgot" | "reset" | "verify";
@@ -29,6 +30,7 @@ export function RecoveryLink({ locale, kind, children }: {
 
 export function AccountRecovery({ locale, mode, labels: t }: { locale: string; mode: Mode; labels: Labels }) {
   const router = useRouter();
+  const [interactive, setInteractive] = useState(false);
   const [availability, setAvailability] = useState<Availability>("loading");
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const availabilityRef = useRef<Availability>("loading");
@@ -61,6 +63,7 @@ export function AccountRecovery({ locale, mode, labels: t }: { locale: string; m
   useEffect(() => {
     let active = true;
     mounted.current = true;
+    setInteractive(true);
     availabilityRef.current = "loading";
     setAvailability("loading");
     function capture() {
@@ -152,7 +155,7 @@ export function AccountRecovery({ locale, mode, labels: t }: { locale: string; m
     </span>}
     <h1 className={`text-center font-extrabold tracking-tight text-ink ${mode === "verify" ? "text-2xl" : "text-[26px]"}`}>{title}</h1>
     <p className="mt-3 text-center text-sm leading-relaxed text-ink-2">{mode === "forgot" ? t.forgotBody : mode === "reset" ? t.resetBody : t.verifyBody}</p>
-    {availability === "loading" ? <p role="status" className="mt-6 text-sm text-ink-2">{t.loading}</p>
+    {!interactive ? <NoScriptNotice locale={locale} /> : availability === "loading" ? <p role="status" className="mt-6 text-sm text-ink-2">{t.loading}</p>
       : availability !== "ready" ? <div className="mt-6"><p role="status" className="text-sm text-ink-2">{availability === "error" ? t.serverError : t.unavailable}</p>
         {availability === "error" && <Button className="mt-4" onClick={() => setCapabilityAttempt((value) => value + 1)}>{getDictionary(locale).appError.retry}</Button>}</div>
         : confirmed ? <p role="status" className="mt-6 text-sm text-ink-2">{mode === "reset" ? t.resetDone : t.verificationDone}</p>

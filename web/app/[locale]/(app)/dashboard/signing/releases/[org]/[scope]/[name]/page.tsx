@@ -1,3 +1,4 @@
+import { releaseData } from "@/lib/api/initial-signing";
 import { notFound, redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { getDictionary } from "@/lib/i18n";
@@ -22,6 +23,7 @@ export default async function Page({
   // 버전 없이는 조회할 릴리스가 없다 — 빈 경로로 질의하지 않고 서명 개요로 돌려보낸다.
   if (!version?.trim()) redirect(`/${locale}/dashboard/signing?org=${encodeURIComponent(selected.id)}`);
   if (query !== selected.id || org !== selected.id) redirect(`/${locale}/dashboard/signing/releases/${encodeURIComponent(selected.id)}/${encodeURIComponent(scope)}/${encodeURIComponent(name)}?org=${encodeURIComponent(selected.id)}&version=${encodeURIComponent(version)}`);
+  const initial = await releaseData(locale, selected, scope, name, version);
   const t = getDictionary(locale).signingUI;
   return (
     <>
@@ -30,6 +32,7 @@ export default async function Page({
         {scope}.{name}@{version}
       </p>
       <ReleaseSignature
+        initial={initial}
         key={`${selected.id}/${scope}/${name}/${version}`}
         locale={locale}
         org={selected.id}

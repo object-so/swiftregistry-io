@@ -76,17 +76,18 @@ export interface TokenLabels {
 /// 토큰 관리(#222) — 목록·발급(원본 1회 표시+복사)·폐기를 `POST/GET/DELETE /api/orgs/:orgId/tokens`(#277)로
 /// 실연동한다. 원본 토큰은 발급 응답에만 담기고(CreatedToken 계약) 재조회 불가 — 로컬 state에도 별도
 /// 보관하지 않고 발급 직후 한 번만 보여준다.
-export function TokenManager({ locale, orgId, initial, initialPackages, labels, serviceAccountLabels, preparePackageHref }: {
-  locale: string; orgId: string; initial: TokenRow[]; initialPackages?: PackageChoice[]; labels: TokenLabels; serviceAccountLabels?: ServiceAccountLabels; preparePackageHref?: string;
+export function TokenManager({ locale, orgId, initial, initialPackages, initialAccounts, labels, serviceAccountLabels, preparePackageHref }: {
+  locale: string; orgId: string; initial: TokenRow[]; initialPackages?: PackageChoice[] | null; initialAccounts?: components["schemas"]["ManagedServiceAccount"][] | null; labels: TokenLabels; serviceAccountLabels?: ServiceAccountLabels; preparePackageHref?: string;
 }) {
   const [tokens, setTokens] = useState<TokenRow[]>(initial);
   const instanceID = useId();
   const [name, setName] = useState("");
   const [fetchedPackages, setPackages] = useState<PackageChoice[]>([]);
-  const [fetchState, setPackageState] = useState<"loading" | "ready" | "error">("loading");
+  const [fetchState, setPackageState] = useState<"loading" | "ready" | "error" | null>(null);
+  // Onboarding updates the prop after a package is created, without remounting the draft.
+  const packages = fetchState === null ? initialPackages ?? [] : fetchedPackages;
+  const packageState = fetchState ?? (initialPackages === undefined ? "loading" : initialPackages === null ? "error" : "ready");
   const hasInitialPackages = initialPackages !== undefined;
-  const packages = initialPackages ?? fetchedPackages;
-  const packageState = hasInitialPackages ? "ready" : fetchState;
   const [selected, setSelected] = useState<Record<string, PackagePermission>>({});
   const [created, setCreated] = useState<{ id: string; name: string; secret: string } | null>(null);
   const [pending, setPending] = useState(false);
@@ -352,7 +353,7 @@ export function TokenManager({ locale, orgId, initial, initialPackages, labels, 
       </div>
     </ConfirmationDialog>}
   </div>
-    {serviceAccountLabels && <ServiceAccountManager key={`${locale}:${orgId}`} locale={locale} orgID={orgId} packages={packages} packageState={packageState}
+    {serviceAccountLabels && <ServiceAccountManager initial={initialAccounts} key={`${locale}:${orgId}`} locale={locale} orgID={orgId} packages={packages} packageState={packageState}
       onReloadPackages={loadPackages} labels={serviceAccountLabels} copyLabels={{ copy: labels.copy, copied: labels.copied, failed: labels.failed, region: labels.region }} onAccessLost={handleAuthorization} />}
   </>;
 }

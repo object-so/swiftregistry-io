@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { Grants } from "@/lib/api/initial-dashboard";
 import type { Dictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
 import { accountRequest } from "@/lib/api/account";
@@ -16,24 +17,26 @@ type Permission = components["schemas"]["PackageGrantPermission"];
 type Labels = Dictionary["dash"]["packageManagement"]["access"];
 const key = (value: Pick<Subject, "subjectType" | "subjectID">) => `${value.subjectType}/${value.subjectID}`;
 
-export function PackageGrantManager({ locale, orgID, scope, name, labels: t, onAccessLost }: {
+export function PackageGrantManager({ locale, orgID, scope, name, labels: t, onAccessLost, initial }: {
+  initial?: Grants | null;
   locale: string; orgID: string; scope: string; name: string; labels: Labels; onAccessLost: () => void;
 }) {
   const id = useId(), section = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const confirmation = useRef<HTMLDivElement>(null), returnFocus = useRef<HTMLElement | null>(null);
   const cancelFocus = useRef(false), errorPanel = useRef<HTMLParagraphElement>(null);
   const alive = useRef(true), pending = useRef(false), focusAfterLoad = useRef(false);
-  const [data, setData] = useState<{ subjects: Subject[]; grants: Grant[] } | null>(null);
+  const [data, setData] = useState<Grants | null>(initial ?? null);
   const [revision, setRevision] = useState(0), [selected, setSelected] = useState("");
   const [permission, setPermission] = useState<Permission>("read");
   const [edits, setEdits] = useState<Record<string, Permission>>({});
   const [confirming, setConfirming] = useState<Grant | null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState(initial === null ? t.loadError : ""), [message, setMessage] = useState("");
   const path = `/api/orgs/${encodeURIComponent(orgID)}/packages/${encodeURIComponent(scope)}/${encodeURIComponent(name)}/grants`;
   const subjectsPath = `/api/orgs/${encodeURIComponent(orgID)}/package-grant-subjects`;
   useOrganizationDraft(busy || selected !== "" || Object.keys(edits).length > 0 || confirming !== null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
+    if (initial !== undefined && revision === 0) return;
     let active = true;
     Promise.all([accountRequest<Subject[]>(locale, subjectsPath), accountRequest<Grant[]>(locale, path)])
       .then(([subjects, grants]) => { if (active) setData({ subjects, grants }); })
@@ -44,7 +47,7 @@ export function PackageGrantManager({ locale, orgID, scope, name, labels: t, onA
         else setError(t.loadError);
       });
     return () => { active = false; };
-  }, [locale, path, subjectsPath, revision, t.loadError, onAccessLost]);
+  }, [locale, path, subjectsPath, initial, revision, t.loadError, onAccessLost]);
   useLayoutEffect(() => {
     if (confirming) confirmation.current?.querySelector("button")?.focus();
     else if (cancelFocus.current) {

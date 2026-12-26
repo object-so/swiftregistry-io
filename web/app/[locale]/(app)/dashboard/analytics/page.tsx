@@ -1,3 +1,4 @@
+import { initialObservation } from "@/lib/api/initial-dashboard";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getSessionUser } from "@/lib/auth/session";
@@ -12,7 +13,8 @@ export default async function Page({ params, searchParams }: {
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const t = getDictionary(locale).dash.observation;
   const selected = organizationForPage(await getMyOrgs(locale), org, locale, "dashboard/analytics");
+  const initial = selected ? await initialObservation(locale, selected, "analytics") : null;
   const orgs = selected ? [selected] : [];
   return <><h1 className="text-2xl font-extrabold text-ink">{t.titles.analytics}</h1>
-    <ObservationDashboard screen="analytics" locale={locale} orgs={orgs} initialOrg={selected?.id} key={selected?.id ?? "no-org"} t={t} /></>;
+    <ObservationDashboard screen="analytics" locale={locale} orgs={orgs} initialOrg={selected?.id} initial={initial} key={selected?.id ?? "no-org"} t={t} /></>;
 }

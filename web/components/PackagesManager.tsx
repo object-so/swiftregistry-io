@@ -1,4 +1,5 @@
 "use client";
+import type { Grants } from "@/lib/api/initial-dashboard";
 import { Select } from "./Select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -29,21 +30,23 @@ export function VisibilityDialog({ identity, t, pending, onCancel, onConfirm, er
     </form>
   </dialog>;
 }
-export function PackagesManager({ orgs, locale, t, target, initialOrg }: {
-  orgs: OrgMembership[]; locale: string; t: Labels; target?: { scope: string; name: string }; initialOrg?: string;
+type Initial = ManagedPackage[] | PackageDetail | null;
+export function PackagesManager({ orgs, locale, t, target, initialOrg, initial, grants }: {
+  grants?: Grants | null;
+  orgs: OrgMembership[]; locale: string; t: Labels; target?: { scope: string; name: string }; initialOrg?: string; initial?: Initial;
 }) {
   const [orgID, setOrgID] = useState(orgs.find(org => org.id === initialOrg)?.id ?? orgs[0]?.id ?? "");
   const org = orgs.find(org => org.id === orgID);
   return <div className="mt-6 space-y-6">
     <label className="block text-sm text-ink-2">{t.organization}<Select locale={locale} label={t.organization} className={`${field} mt-2`} value={orgID} onValueChange={setOrgID} options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {org && !target && (org.role === "owner" || org.role === "admin") && <Link className="inline-flex min-h-11 items-center font-semibold text-accent-ink underline" href={`/${locale}/dashboard/packages/new?org=${encodeURIComponent(org.id)}`}>{t.prepare.title} →</Link>}
-    {org ? <Workspace key={`${locale}/${orgID}/${org.role}/${target?.scope}/${target?.name}`} org={org} locale={locale} t={t} target={target} /> : <p>{t.empty}</p>}
+    {org ? <Workspace key={`${locale}/${orgID}/${org.role}/${target?.scope}/${target?.name}`} grants={orgID === initialOrg ? grants : undefined} org={org} locale={locale} t={t} target={target} initial={orgID === initialOrg ? initial : undefined} /> : <p>{t.empty}</p>}
   </div>;
 }
-function Workspace({ org, locale, t, target }: { org: OrgMembership; locale: string; t: Labels; target?: { scope: string; name: string } }) {
-  const [packages, setPackages] = useState<ManagedPackage[] | null>(null);
-  const [detail, setDetail] = useState<PackageDetail | null>(null);
-  const [error, setError] = useState("");
+function Workspace({ org, locale, t, target, initial, grants }: { grants?: Grants | null; initial?: Initial; org: OrgMembership; locale: string; t: Labels; target?: { scope: string; name: string } }) {
+  const [packages, setPackages] = useState<ManagedPackage[] | null>(Array.isArray(initial) ? initial : null);
+  const [detail, setDetail] = useState<PackageDetail | null>(initial && !Array.isArray(initial) ? initial : null);
+  const [error, setError] = useState(initial === null ? t.error : "");
   const [query, setQuery] = useState("");
   const [dialog, setDialog] = useState(false), [pending, setPending] = useState(false);
   const alive = useRef(true), changing = useRef(false);
@@ -53,12 +56,18 @@ function Workspace({ org, locale, t, target }: { org: OrgMembership; locale: str
   const loseAccess = useCallback(() => { setDetail(null); setPackages(null); setQuery(""); setDialog(false); setError(t.access.unavailable); }, [t.access.unavailable]);
   const targetPath = target ? `${path}/${encodeURIComponent(target.scope)}/${encodeURIComponent(target.name)}` : "";
   useEffect(() => {
+    if (initial !== undefined) {
+      setPackages(Array.isArray(initial) ? initial : null);
+      setDetail(initial && !Array.isArray(initial) ? initial : null);
+      setError(initial === null ? t.error : "");
+      return;
+    }
     let active = true;
     (target ? dashboardRequest<PackageDetail>(locale, targetPath) : dashboardRequest<ManagedPackage[]>(locale, path))
       .then(value => { if (active) { if (target) setDetail(value as PackageDetail); else setPackages(value as ManagedPackage[]); } })
       .catch(() => { if (active) { setDetail(null); setPackages(null); setDialog(false); setError(t.error); } });
     return () => { active = false; };
-  }, [locale, path, targetPath, target, t.error]);
+  }, [locale, path, targetPath, target, t.error, initial]);
   async function change(confirmName: string) {
     if (!detail || org.role !== "owner" || changing.current) return;
     changing.current = true;
@@ -88,7 +97,7 @@ function Workspace({ org, locale, t, target }: { org: OrgMembership; locale: str
       <div className="flex flex-wrap items-center gap-3"><h2 className="break-all font-mono text-2xl font-bold text-ink">{detail.scope}.{detail.name}</h2><span className="rounded-full bg-surface-2 px-3 py-1 text-xs">{t[detail.visibility]}</span></div>
       <Card><h3 className="mb-4 font-bold">{t.versions} · {detail.versions.length}</h3>{detail.versions.map(version => <div key={version.version} className="flex flex-wrap justify-between gap-2 border-t border-line py-3"><Link className="font-mono text-accent-ink" href={`/${locale}/dashboard/signing/releases/${encodeURIComponent(org.id)}/${encodeURIComponent(detail.scope)}/${encodeURIComponent(detail.name)}?org=${encodeURIComponent(org.id)}&version=${encodeURIComponent(version.version)}`}>{version.version}</Link><span className="text-sm text-ink-2">{version.isYanked ? t.yanked : version.signed ? t.signed : t.unsigned}</span></div>)}</Card>
       <Card className="space-y-4"><h3 className="font-bold">{t.visibility}</h3><p className="text-sm text-ink-2">{t[detail.visibility]} → {t[detail.visibility === "private" ? "public" : "private"]}</p><Button variant="secondary" disabled={org.role !== "owner"} onClick={() => { setError(""); setDialog(true); }}>{t.changeVisibility}</Button></Card>
-      {(org.role === "owner" || org.role === "admin") && <PackageGrantManager locale={locale} orgID={org.id} scope={detail.scope} name={detail.name} labels={t.access} onAccessLost={loseAccess} />}
+      {(org.role === "owner" || org.role === "admin") && <PackageGrantManager initial={grants} locale={locale} orgID={org.id} scope={detail.scope} name={detail.name} labels={t.access} onAccessLost={loseAccess} />}
       {dialog && <VisibilityDialog error={error} identity={`${detail.scope}.${detail.name}`} t={t} pending={pending} onCancel={() => setDialog(false)} onConfirm={change} />}
     </>}
   </>;

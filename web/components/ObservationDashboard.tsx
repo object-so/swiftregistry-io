@@ -13,8 +13,9 @@ import { useOrganizationDraft } from "./OrganizationDraft";
 type Labels = Dictionary["dash"]["observation"];
 export type ObservationScreen = "analytics" | "security" | "webhooks" | "notifications";
 const field = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-ink";
-export function ObservationDashboard({ screen, locale, orgs, initialOrg, t }: {
-  screen: ObservationScreen; locale: string; orgs: OrgMembership[]; initialOrg?: string; t: Labels;
+type Initial = AnalyticsData | SecurityData | Webhook[] | NotificationSetting[] | null;
+export function ObservationDashboard({ screen, locale, orgs, initialOrg, initial, t }: {
+  screen: ObservationScreen; locale: string; orgs: OrgMembership[]; initialOrg?: string; initial?: Initial; t: Labels;
 }) {
   const [orgID, setOrgID] = useState(orgs.find(org => org.id === initialOrg)?.id ?? orgs[0]?.id ?? "");
   const org = orgs.find(org => org.id === orgID);
@@ -22,19 +23,20 @@ export function ObservationDashboard({ screen, locale, orgs, initialOrg, t }: {
     <p className="text-sm text-ink-3">{t.descriptions[screen]}</p>
     <label className="block text-sm text-ink-2">{t.organization}<Select locale={locale} label={t.organization} className={`${field} mt-2 max-w-sm block`} value={orgID} onValueChange={setOrgID} options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {!org ? <p>{t.empty}</p> : (screen === "security" || screen === "webhooks") && org.role !== "owner" ? <Card>{t.ownerOnly}</Card> :
-      <Workspace key={`${orgID}/${screen}`} screen={screen} orgID={orgID} locale={locale} t={t} />}
+      <Workspace key={`${orgID}/${screen}`} screen={screen} initial={initialOrg === orgID ? initial : undefined} orgID={orgID} locale={locale} t={t} />}
   </div>;
 }
-function Workspace({ screen, orgID, locale, t }: { screen: ObservationScreen; orgID: string; locale: string; t: Labels }) {
-  const [data, setData] = useState<AnalyticsData | SecurityData | Webhook[] | NotificationSetting[] | null>(null);
-  const [error, setError] = useState("");
+function Workspace({ screen, orgID, locale, t, initial }: { initial?: Initial; screen: ObservationScreen; orgID: string; locale: string; t: Labels }) {
+  const [data, setData] = useState<Initial>(initial ?? null);
+  const [error, setError] = useState(initial === null ? t.error : "");
   const path = `/api/orgs/${encodeURIComponent(orgID)}/${screen}`;
   useEffect(() => {
+    if (initial !== undefined) { setData(initial); setError(initial === null ? t.error : ""); return; }
     let active = true;
     observationRequest<NonNullable<typeof data>>(locale, screen === "analytics" ? `${path}?days=30` : path)
       .then(value => { if (active) setData(value); }).catch(() => { if (active) setError(t.error); });
     return () => { active = false; };
-  }, [locale, path, screen, t.error]);
+  }, [locale, path, screen, t.error, initial]);
   if (error) return <p role="alert" className="text-error">{error}</p>;
   if (!data) return <p role="status">{t.loading}</p>;
   switch (screen) {

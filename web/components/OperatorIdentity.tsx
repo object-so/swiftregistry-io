@@ -12,8 +12,9 @@ import { OperatorAudit } from "./OperatorAudit";
 import { OperatorPayment } from "./OperatorPayment";
 import { OperatorReleaseQuarantine } from "./OperatorReleaseQuarantine";
 
-export function OperatorIdentity({ locale, labels }: { locale: string; labels: Dictionary["operatorAuth"] }) {
+export function OperatorIdentity({ locale, labels, overview }: { overview?: OperatorMe["account"] | null; locale: string; labels: Dictionary["operatorAuth"] }) {
   const router = useRouter();
+  const [interactive, setInteractive] = useState(false);
   const [section, setSection] = useState("operator-overview");
   const [me, setMe] = useState<OperatorMe | null>(null);
   const [failed, setFailed] = useState(false);
@@ -24,6 +25,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
   const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
+    setInteractive(true);
     setMe(null); setFailed(false); setPending(false);
     async function load() {
       if (write.current) return;
@@ -113,7 +115,12 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
           <h1 id="operator-identity-title" className="text-[22px] font-bold text-ink">{labels.identityTitle}</h1>
           <p className="text-[13px] leading-relaxed text-ink-2">{labels.identityBody}</p>
         </div>
-        {failed ? <div role="alert" className="flex flex-col gap-3"><p className="text-sm text-ink-2">{labels.identityFailed}</p><Button variant="secondary" onClick={() => refresh.current()}>{labels.refresh}</Button></div>
+        {!interactive && overview !== undefined ? (overview
+          ? <div className="space-y-3"><p className="break-words font-semibold">{overview.name}</p>
+              <p className="break-all">{overview.email}</p>
+              <ul>{overview.roles.map(role => <li key={role}>{labels.roles[role]}</li>)}</ul></div>
+          : <a className="underline" href={`/${locale}/operator-login`}>{labels.back}</a>)
+          : failed ? <div role="alert" className="flex flex-col gap-3"><p className="text-sm text-ink-2">{labels.identityFailed}</p><Button variant="secondary" onClick={() => refresh.current()}>{labels.refresh}</Button></div>
           : !me ? <p role="status" className="text-sm text-ink-2">{labels.loading}</p>
             : <div key={me.account.id} className="flex flex-col gap-4">
               <div className="min-w-0"><p className="break-words font-semibold text-ink">{me.account.name}</p><p className="break-all text-sm text-ink-2">{me.account.email}</p></div>

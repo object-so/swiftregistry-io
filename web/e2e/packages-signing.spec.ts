@@ -42,10 +42,23 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.screenshot({ path: testInfo.outputPath("certificates.png"), fullPage: true });
       await page.getByRole("button", { name: t.signingUI.approveCA, exact: true }).click();
       await expect(page.getByRole("status")).toHaveText(t.signingUI.caApproved);
-      const certificateResponse = page.waitForResponse(response => response.request().method() === "GET"
-        && /^\/api\/orgs\/[^/]+\/signing\/certificates\/[^/]+$/.test(new URL(response.url()).pathname));
-      await page.getByRole("link", { name: "acme package signing", exact: true }).click();
-      const detail = await (await certificateResponse).json();
+      // Compare the rendered certificate to the authenticated GET independently.
+      // The browser no longer makes a second GET after the server renders it.
+      const certificateLink = page.getByRole("link", { name: "acme package signing", exact: true });
+      const href = new URL((await certificateLink.getAttribute("href"))!, page.url());
+      const id = href.pathname.split("/").at(-1);
+      const org = href.searchParams.get("org");
+      expect(id).toBe("ca-cert");
+      expect(org).toBe("00000000-0000-0000-0000-0000000000a1");
+      const apiPath = `/api/orgs/${org}/signing/certificates/${id}`;
+      const certificateResponse = await page.request.get(apiPath);
+      expect(certificateResponse.status()).toBe(200);
+      const detail = await certificateResponse.json();
+      const clientReads: string[] = [];
+      page.on("request", request => {
+        if (request.method() === "GET" && new URL(request.url()).pathname === apiPath) clientReads.push(apiPath);
+      });
+      await certificateLink.click();
       expect(typeof detail.subject).toBe("string");
       expect(detail.subject.trim()).not.toBe("");
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
@@ -54,6 +67,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.screenshot({ path: testInfo.outputPath("certDetail.png"), fullPage: true });
       await page.getByRole("tab", { name: t.signingUI.chain, exact: true }).click();
       await expect(page.getByRole("tabpanel")).toContainText("Registry CA");
+      expect(clientReads).toEqual([]);
       await page.getByRole("tab", { name: t.signingUI.signedReleases, exact: true }).click();
       await expect(page.getByRole("link", { name: "acme.kit 1.0.0", exact: true })).toBeVisible();
       await page.getByRole("button", { name: t.signingUI.revokeCertificate, exact: true }).click();

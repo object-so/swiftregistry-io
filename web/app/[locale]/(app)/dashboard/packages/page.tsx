@@ -1,3 +1,4 @@
+import { initialPackages } from "@/lib/api/initial-dashboard";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getSessionUser } from "@/lib/auth/session";
@@ -13,7 +14,8 @@ export default async function Page({ params, searchParams }: {
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const t = getDictionary(locale).dash.packageManagement;
   const selected = organizationForPage(await getMyOrgs(locale), org, locale, "dashboard/packages");
+  const initial = selected ? await initialPackages(locale, selected) : null;
   const orgs = selected ? [selected] : [];
   return <><h1 className="text-2xl font-extrabold text-ink">{t.title}</h1>
-    <PackagesManager locale={locale} t={t} orgs={orgs} initialOrg={selected?.id} key={selected?.id ?? "no-org"} /></>;
+    <PackagesManager locale={locale} t={t} orgs={orgs} initialOrg={selected?.id} initial={initial} key={selected?.id ?? "no-org"} /></>;
 }

@@ -2,10 +2,13 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
 import { getPublicIncidents } from "@/lib/api/public-incidents";
+import { readIncidentHistory } from "@/lib/api/incident-document";
 import StatusPage from "./page";
 
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "203.0.113.1" }) }));
+vi.mock("@/lib/api/incident-document", () => ({ readIncidentHistory: vi.fn() }));
 vi.mock("@/lib/api/public-incidents", () => ({ getPublicIncidents: vi.fn() }));
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(getPublicIncidents).mockResolvedValue({ kind: "found", value: [] }); });
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(readIncidentHistory).mockResolvedValue({ kind: "found", value: [] }); });
 
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
 async function renderPage(locale: string) {
@@ -34,12 +37,13 @@ describe("StatusPage", () => {
   });
 });
 
-it("renders the server shell without reading an API", async () => {
+it("reads history on the server without calling the browser API", async () => {
   await StatusPage({ params: Promise.resolve({ locale: "en" }) });
+  expect(readIncidentHistory).toHaveBeenCalledWith("en", "203.0.113.1");
   expect(getPublicIncidents).not.toHaveBeenCalled();
 });
 it("keeps monitoring pending and never claims empty history when the API is unavailable", async () => {
-  vi.mocked(getPublicIncidents).mockResolvedValue({ kind: "unavailable" });
+  vi.mocked(readIncidentHistory).mockResolvedValue({ kind: "unavailable" });
   await renderPage("en");await screen.findByRole("alert");
   expect(screen.getByText(getDictionary("en").status.monitoringPending)).toBeInTheDocument();
   expect(screen.queryByText(getDictionary("en").status.noIncidents)).not.toBeInTheDocument();

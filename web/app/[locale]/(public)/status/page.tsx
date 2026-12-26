@@ -1,4 +1,6 @@
 import { publicMetadata } from "@/lib/seo";
+import { headers } from "next/headers";
+import { readIncidentHistory } from "@/lib/api/incident-document";
 import type { Metadata } from "next";
 import { PublicIncidentHistory } from "@/components/PublicIncidents";
 import { defaultLocale, isLocale, getDictionary } from "@/lib/i18n";
@@ -16,6 +18,8 @@ export async function generateMetadata({
   });
 }
 
+export const dynamic = "force-dynamic";
+
 export default async function StatusPage({
   params,
 }: {
@@ -24,6 +28,8 @@ export default async function StatusPage({
   const { locale } = await params;
   const t = getDictionary(locale);
 
+  const language = isLocale(locale) ? locale : defaultLocale;
+  const history = await readIncidentHistory(language, (await headers()).get("x-forwarded-for"));
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
       <h1 className="text-3xl font-extrabold tracking-tight text-ink">
@@ -45,7 +51,7 @@ export default async function StatusPage({
       </div>
 
       <h2 className="mt-10 text-sm font-semibold text-ink-2">{t.status.pastIncidents}</h2>
-      <PublicIncidentHistory locale={isLocale(locale) ? locale : defaultLocale} />
+      <PublicIncidentHistory locale={language} initial={history} />
     </main>
   );
 }

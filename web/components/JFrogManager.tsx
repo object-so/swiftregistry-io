@@ -1,4 +1,5 @@
 "use client";
+import type { IntegrationPreview } from "@/lib/api/initial-dashboard";
 import { Select } from "./Select";
 
 import { useEffect, useRef, useState } from "react";
@@ -30,7 +31,8 @@ function errorMessage(status: number, labels: Labels, locale: string): string {
   return labels.errors.server;
 }
 
-export function JFrogManager({ locale, labels, copyLabels, orgs }: {
+export function JFrogManager({ locale, labels, copyLabels, orgs, initial }: {
+  initial?: IntegrationPreview[] | null;
   locale: string; labels: Labels; copyLabels: CopyLabels; orgs: OrgMembership[];
 }) {
   const [orgID, setOrgID] = useState(orgs[0]?.id ?? "");
@@ -40,25 +42,27 @@ export function JFrogManager({ locale, labels, copyLabels, orgs }: {
     <label className="block max-w-md text-sm text-ink-2" htmlFor="jfrog-org">{labels.organization}</label>
     <Select locale={locale} label={labels.organization} id="jfrog-org" className={`${inputClass} max-w-md`} value={orgID} onValueChange={setOrgID} options={orgs.map(o => ({ value: o.id, label: o.name }))} />
     {/* 조직 변경 시 요청 결과·폼·토큰 입력을 함께 폐기한다. */}
-    <Workspace key={orgID} org={org} locale={locale} labels={labels} copyLabels={copyLabels} />
+    <Workspace initial={orgs[0]?.id === orgID ? initial : undefined} key={orgID} org={org} locale={locale} labels={labels} copyLabels={copyLabels} />
   </div>;
 }
 
 const emptyDraft = { name: "", baseURL: "", repositoryKey: "", identifier: "", storeType: "virtual", kind: "environmentVariable" };
 
-function Workspace({ org, locale, labels: t, copyLabels }: {
+function Workspace({ org, locale, labels: t, copyLabels, initial }: {
+  initial?: IntegrationPreview[] | null;
   org: OrgMembership; locale: string; labels: Labels; copyLabels: CopyLabels;
 }) {
-  const [items, setItems] = useState<Integration[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<Integration[]>(initial?.map(row => row.item) ?? []);
+  const [loading, setLoading] = useState(initial === undefined);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initial === null ? t.errors.server : "");
   const [created, setCreated] = useState(false);
   const [draft, setDraft] = useState(emptyDraft);
   useOrganizationDraft(pending || JSON.stringify(draft) !== JSON.stringify(emptyDraft));
   const owner = org.role === "owner";
 
   useEffect(() => {
+    if (initial !== undefined) return;
     let active = true;
     createManagementClient(locale).GET("/api/orgs/{id}/integrations/jfrog", { params: { path: { id: org.id } } })
       .then(({ data, response }) => {
@@ -68,7 +72,7 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
       }).catch(() => { if (active) setError(t.errors.server); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [org.id, locale, t]);
+  }, [org.id, locale, t, initial]);
 
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,7 +103,7 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
     <section aria-labelledby="jfrog-list" className="space-y-4">
       <h2 id="jfrog-list" className="text-sm font-semibold text-ink-2">{t.list}</h2>
       {loading ? <p role="status" className="text-sm text-ink-2">{t.loading}</p> : items.length === 0 && !error ? <p className="text-sm text-ink-3">{t.empty}</p> : null}
-      {items.map((item) => <IntegrationCard key={item.id} item={item} owner={owner} locale={locale} labels={t} copyLabels={copyLabels}
+      {items.map((item) => <IntegrationCard initial={initial?.find(row => row.item.id === item.id)} key={item.id} item={item} owner={owner} locale={locale} labels={t} copyLabels={copyLabels}
         onDelete={() => setItems((previous) => previous.filter((x) => x.id !== item.id))} />)}
     </section>
     <Card>
@@ -123,19 +127,21 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
   </>;
 }
 
-function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete }: {
+function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete, initial }: {
+  initial?: IntegrationPreview;
   item: Integration; owner: boolean; locale: string; labels: Labels; copyLabels: CopyLabels; onDelete: () => void;
 }) {
-  const [config, setConfig] = useState<components["schemas"]["JFrogConfig"] | null>(null);
-  const [sync, setSync] = useState<components["schemas"]["JFrogSyncResult"]["state"] | null>(null);
+  const [config, setConfig] = useState<IntegrationPreview["config"]>(initial?.config ?? null);
+  const [sync, setSync] = useState<IntegrationPreview["sync"]>(initial?.sync ?? null);
   const [probe, setProbe] = useState<Probe | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initial && (!initial.config || !initial.sync) ? t.errors.server : "");
   const [pending, setPending] = useState(false);
   const [tokenDirty, setTokenDirty] = useState(false);
   useOrganizationDraft(pending || tokenDirty);
   const tokenInput = useRef<HTMLInputElement>(null);
   const path = { id: item.organizationID, integrationId: item.id };
   useEffect(() => {
+    if (initial) return () => { if (tokenInput.current) tokenInput.current.value = ""; };
     let active = true;
     const client = createManagementClient(locale);
     const params = { path: { id: item.organizationID, integrationId: item.id } };
@@ -149,7 +155,7 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
       if (!preview.response.ok || !state.response.ok) setError(errorMessage(!preview.response.ok ? preview.response.status : state.response.status, t, locale));
     }).catch(() => { if (active) setError(t.errors.server); });
     return () => { active = false; if (tokenInput.current) tokenInput.current.value = ""; };
-  }, [item.id, item.organizationID, locale, t]);
+  }, [item.id, item.organizationID, locale, t, initial]);
 
   async function testConnection(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setPending(true); setError(""); setProbe(null);

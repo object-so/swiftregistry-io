@@ -7,10 +7,12 @@ import { ApiError } from "@/lib/api/client";
 export function AcceptInvitation({ locale, labels: t }: { locale: string; labels: { accepting: string; accepted: string; error: string } }) {
   const router = useRouter();
   const started = useRef(false);
+  const [mounted, setMounted] = useState(false);
   const [state, setState] = useState<"accepting" | "accepted" | "error" | "verification">("accepting");
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    setMounted(true);
     const token = new URLSearchParams(location.hash.slice(1)).get("token");
     if (!token || token.length > 256) { setState("error"); return; }
     void (async () => {
@@ -31,6 +33,7 @@ export function AcceptInvitation({ locale, labels: t }: { locale: string; labels
       }
     })();
   }, [locale, router]);
+  if (!mounted) return null;
   if (state === "verification") return <p role="alert" className="mt-5 text-sm text-ink-2"><a className="text-accent-ink underline" href={`/${locale}/verify-email`}>{locale === "ko" ? "이메일 인증 요청" : locale === "ja" ? "メール認証をリクエスト" : "Request email verification"}</a></p>;
   return <p role={state === "error" ? "alert" : "status"} className="mt-5 text-sm text-ink-2">{t[state]}</p>;
 }

@@ -1,8 +1,9 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import { publicMetadata } from "@/lib/seo";
 import { getDictionary } from "@/lib/i18n";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { publicDocumentMiss } from "@/lib/public-document-miss";
 import { LEGAL_DOCS, type LegalDoc, legalPublished, loadLegal } from "@/lib/legal";
 
 // 공개 여부를 요청 시점 환경변수로 판정한다(빌드 시점 고정 방지).
@@ -19,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function LegalPage({ params }: { params: Promise<{ locale: string; doc: string }> }) {
   const { doc, locale } = await params;
-  if (!isDoc(doc) || !legalPublished(process.env)) notFound();
+  if (!isDoc(doc) || !legalPublished(process.env)) return publicDocumentMiss(locale, await headers());
   const blocks = await loadLegal(doc, locale);
   const t = getDictionary(locale);
   return (

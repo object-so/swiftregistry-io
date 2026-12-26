@@ -1,3 +1,4 @@
+import { signingLists } from "@/lib/api/initial-signing";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
@@ -22,12 +23,13 @@ export default async function Page({
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const t = getDictionary(locale).signingUI;
   const selected = organizationForPage(await getMyOrgs(locale), org, locale, "dashboard/signing/trust-roots");
+  const initial = selected ? await signingLists(locale, selected, "trustRoots") : undefined;
   const orgs = selected ? [selected] : [];
   return (
     <>
       <h1 className="text-2xl font-extrabold text-ink">{t.trustRoots}</h1>
       <p className="mt-2 text-sm text-ink-2">{t.sub}</p>
-      <SigningManager locale={locale} labels={t} orgs={orgs} initialOrg={selected?.id} key={selected?.id ?? "no-org"} view="trustRoots" />
+      <SigningManager initial={initial} locale={locale} labels={t} orgs={orgs} initialOrg={selected?.id} key={selected?.id ?? "no-org"} view="trustRoots" />
     </>
   );
 }

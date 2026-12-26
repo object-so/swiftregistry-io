@@ -1,3 +1,4 @@
+import { signature, inventory } from "./release-signature-fixture.mjs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { registryFixture } from "./registry-fixture.mjs";
@@ -164,8 +165,9 @@ function signingCertificate(state) {
 
 const observationStates = new Map();
 const observationEvents = ["release.published", "token.expiring", "certificate.expiring", "usage.limit", "supply_chain.policy_alert"];
-function observationState(req) {
-  const key = req.headers.cookie ?? "anonymous";
+function observationState(req, orgID) {
+  // SSR forwards only the session. Browser mutations include an extra CSRF cookie.
+  const key = sessionValue(req) + ":" + orgID;
   if (!observationStates.has(key)) observationStates.set(key, { hooks: [], preferences: observationEvents.map(event => ({ event, email: false })), deliveries: [] });
   return observationStates.get(key);
 }
@@ -177,6 +179,16 @@ const server = createServer(async (req, res) => {
     roleMatrixSessions.set(sessionValue(req), roleMatrixOrganizations.slice(0, 1));
   }
   const requestURL = new URL(url, "http://127.0.0.1");
+  if (method === "GET" && requestURL.pathname === "/api/operator/auth/me") {
+    const correctHost = req.headers.host === "admin.localhost:" + (process.env.E2E_PORT ?? "3100");
+    if (!correctHost || req.headers.cookie !== "__Host-swr_operator_session=operator-html-fixture" || req.headers.authorization) {
+      sendJson(res, 401, {}, { "Cache-Control": "private, no-store" }); return;
+    }
+    sendJson(res, 200, {
+      account: { id: "00000000-0000-0000-0000-0000000000e1", name: "Overview fixture", email: "overview@example.invalid", roles: ["auditor"] },
+      roleTargets: [{ id: "00000000-0000-0000-0000-0000000000e2", email: "not-for-overview@example.invalid" }],
+    }, { "Cache-Control": "private, no-store" }); return;
+  }
   if (method === "GET" && requestURL.pathname.startsWith("/api/status/incidents")) {
     const headers = { "Content-Version": "1", "Cache-Control": "no-store" };
     if (req.headers.cookie || req.headers.authorization) { sendJson(res, 400, { status: 400 }, headers); return; }
@@ -329,12 +341,27 @@ const server = createServer(async (req, res) => {
     if (index >= 0) grants[index] = grant; else grants.push(grant);
     sendJson(res, 200, grant); return;
   }
+  const integration = /^\/api\/orgs\/([^/]+)\/integrations\/jfrog(?:\/([^/]+)\/(config|sync))?$/.exec(url);
+  if (integration && method === "GET") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, {}); return; }
+    const org = organizationsForSession(sessionValue(req)).find(item => item.id === integration[1]);
+    if (!org) { sendJson(res, 404, {}); return; }
+    const row = { id: "00000000-0000-0000-0000-0000000000f3", organizationID: org.id, name: "Fixture Artifactory",
+      baseURL: "https://artifactory.example.invalid/artifactory/api/swift/swift-virtual", repositoryKey: "swift-virtual",
+      storeType: "virtual", authReference: { kind: "environmentVariable", identifier: "FIXTURE_ARTIFACTORY_TOKEN" } };
+    if (!integration[2]) { sendJson(res, 200, [row]); return; }
+    if (integration[2] !== row.id) { sendJson(res, 404, {}); return; }
+    sendJson(res, 200, integration[3] === "sync" ? { state: "idle" } : {
+      registries: JSON.stringify({ registries: { "[default]": { url: row.baseURL } }, version: 1 }, null, 2),
+      credentialHint: "Synthetic hint that the screen must not show",
+    }); return;
+  }
   const observation = /^\/api\/orgs\/([^/]+)\/(analytics|security|notifications|webhooks)(?:\/([^/?]+)(?:\/(test|deliveries))?)?(?:\?.*)?$/.exec(url);
   if (observation) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
     if (observation[1] !== ME.memberships[0].organizationID) { sendJson(res, 404, { status: 404 }); return; }
     if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
-    const state = observationState(req), screen = observation[2], id = observation[3], action = observation[4];
+    const state = observationState(req, observation[1]), screen = observation[2], id = observation[3], action = observation[4];
     if (screen === "analytics" && method === "GET") {
       sendJson(res, 200, { days: Array.from({ length: 30 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, "0")}`, downloads: 3 + i % 9, bytes: (3 + i % 9) * 1024 })), top: [{ scope: "acme", name: "kit", version: "1.0.0", downloads: 210, bytes: 215040 }] }); return;
     }
@@ -758,6 +785,33 @@ const server = createServer(async (req, res) => {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
     const state = packageSigningState(req);
     if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    // The first render runs on the server, before the browser routes in signing.spec.ts.
+    if (method === "GET" && sessionValue(req) === FAKE_SESSION_VALUE + "-signing") {
+      if (url.endsWith("/signing/certificates")) {
+        sendJson(res, 200, [{ ...signingCertificate(state), id: "c1", subject: "Acme signing", issuer: "Acme CA",
+          fingerprint: "cert-sha256", publicKeyFingerprint: "key-sha256" }]); return;
+      }
+      if (url.endsWith("/signing/certificate-requests")) {
+        sendJson(res, 200, [{ id: "request1", certificateID: "c1", fingerprint: "cert-sha256", publicKeyFingerprint: "key-sha256",
+          status: "pending", certificateStatus: "blocked", createdAt: "2026-10-27T00:00:00Z" }]); return;
+      }
+    }
+    if (method === "GET" && sessionValue(req).startsWith("e2e-packages-signing-foundation-575-")) {
+      if (url.endsWith("/packages/acme/kit/releases/1.0.0/signature")) {
+        sendJson(res, 200, sessionValue(req).endsWith("-unsigned")
+          ? { ...signature, publisherSignature: { present: false, format: null } } : signature); return;
+      }
+      if (url.endsWith("/packages/acme/kit/releases/1.0.0/provenance")) {
+        sendJson(res, 200, inventory); return;
+      }
+    }
+    if (method === "GET" && url.endsWith("/packages/acme/kit/releases/1.0.0/signature")) {
+      sendJson(res, 200, { publisherSignature: { present: true, signerSubject: "acme package signing",
+        signerFingerprint: "a".repeat(64) }, registryAttestation: { present: false } }); return;
+    }
+    if (method === "GET" && url.endsWith("/packages/acme/kit/releases/1.0.0/provenance")) {
+      sendJson(res, 200, { entries: [], publishAuthorization: "registryToken" }); return;
+    }
     if (method === "GET" && /\/packages$/.test(url)) {
       const session = sessionValue(req);
       if (roleMatrixSessions.has(session)) {

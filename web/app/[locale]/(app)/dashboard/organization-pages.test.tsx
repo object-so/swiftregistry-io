@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 
+const read = vi.hoisted(() => vi.fn(async (_path: string) => Response.json([])));
 const rendered = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw Object.assign(new Error(path), { digest: "NEXT_REDIRECT" }); },
   notFound: () => { throw Object.assign(new Error("not-found"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }); },
 }));
-vi.mock("@/lib/auth/session", () => ({ getSessionUser: vi.fn(async () => ({ user: { id: "fixture-user" }, memberships: [] })) }));
+vi.mock("@/lib/auth/session", () => ({ authenticatedGet: read, getSessionUser: vi.fn(async () => ({ user: { id: "fixture-user" }, memberships: [] })) }));
 vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: vi.fn() }));
 vi.mock("@/components/ObservationDashboard", () => ({ ObservationDashboard: (props: unknown) => { rendered(props); return null; } }));
 vi.mock("@/components/PackagesManager", () => ({ PackagesManager: (props: unknown) => { rendered(props); return null; } }));
@@ -43,6 +44,8 @@ beforeEach(() => { vi.clearAllMocks(); vi.mocked(getMyOrgs).mockResolvedValue([a
 it.each(pages)("P2-D-SCOPED $name passes only the selected organization to its workspace", async ({ name, page }) => {
   renderToStaticMarkup(await page({ params: params(), searchParams: Promise.resolve({ org: beta.id }) }));
   const selection = name === "certificate detail" ? { orgID: beta.id } : name === "jfrog" ? {} : { initialOrg: beta.id };
+  expect(read).toHaveBeenCalled();
+  for (const [path] of read.mock.calls) expect(path.startsWith(`/api/orgs/${beta.id}/`)).toBe(true);
   expect(rendered).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ orgs: [beta], ...selection }));
 });
 
@@ -51,6 +54,7 @@ for (const query of ["00000000-0000-0000-0000-0000000000ff", [alpha.id, beta.id]
     try { renderToStaticMarkup(await page({ params: params(), searchParams: Promise.resolve({ org: query }) })); }
     catch (error) { expect(error).toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT|NEXT_HTTP_ERROR_FALLBACK/) }); }
     expect(rendered).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
   });
 }
 
@@ -59,11 +63,13 @@ it.each(pages.filter(({ name }) => ["security", "webhooks"].includes(name)))("P2
   try { renderToStaticMarkup(await page({ params: params(), searchParams: Promise.resolve({ org: alpha.id }) })); }
   catch (error) { expect(error).toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT|NEXT_HTTP_ERROR_FALLBACK/) }); }
   expect(rendered).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("links to organization creation without mounting certificate detail", async () => {
   vi.mocked(getMyOrgs).mockResolvedValue([]);
   const html = renderToStaticMarkup(await CertificatePage({ params: params(), searchParams: Promise.resolve({}) }));
   expect(rendered).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
   expect(html).toContain('href="/en/dashboard/new"');
 });
