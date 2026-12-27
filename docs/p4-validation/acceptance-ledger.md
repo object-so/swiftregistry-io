@@ -11,7 +11,54 @@ P2~P4 이슈의 시험 ID, 입력, 예상 결과와 근거를 한곳에서 찾�
 - 운영 registry의 `/healthz`는 2026-12-25 00:33(UTC)에 0.19.8을 반환했다. 이 버전은 2026-12-25 00:24(UTC)에 배포를 마쳤고 배포 스모크 26건이 통과했다(로그는 배포 호스트에 있다). 각 행의 결과는 그 행에 적은 SHA와 버전에만 적용한다.
 - 2026-12-08과 12-09의 운영 수동 확인 행에서 SHA가 "미확인"이면 그 행의 근거에 운영 버전이 적혀 있지 않다는 뜻이다. 12-08의 [배포 사전 대조](https://github.com/object-so/swiftregistry-io/issues/1#issuecomment-7510754953)는 운영을 v0.19.1(`7b29bcf`)로 기록했지만, 시점으로 추정하지 않고 행을 비워 둔다.
 - 시험 이름 뒤의 괄호에 있는 SHA는 그 시험을 담은 커밋이다. 예외로 `c452590`은 그 커밋의 CI에서 통과를 확인했다는 뜻이다. SHA가 "위의 작업 트리"로 끝나는 행은 커밋하지 않은 변경을 포함한 로컬 실행이다.
-- "로컬 실행"만 적힌 행은 CI 미확인이다. 로그는 저장소에 없다. 2026-12-25 실행 가운데 보존한 로그와 임시 스크립트는 저장소 루트의 `.agent/reconcile-20261217/evidence-20261225/`에 있다. 이 경로는 Git이 무시하는 로컬 보존본이며 저장소와 원격에는 없다. 이 원장에서 `w10/`, `fixed/`, `external/`, `w12/`로 시작하는 경로는 모두 이 디렉터리를 기준으로 하고, 2026-12-25에 `ls`로 있음을 확인한 파일만 적었다. "보존본에서 찾지 못했다"는 그 실행의 출력 로그가 이 디렉터리에 없다는 뜻이다.
+- 표에서 "로컬 실행"은 그 행의 로컬 결과만 뜻한다. 2026-12-25에 보존한 로그와 임시 스크립트는 Git에 올리지 않는다. `w10/`, `fixed/`, `external/`, `w12/`, `w15/`는 해당 실행의 보존본에서 찾을 수 있는 상대 경로다. 누락된 로그는 뒤의 재검증 결과로 채우지 않는다.
+
+## 2026-12-27 실행 근거 대조
+
+두 develop push의 job 9개가 각각 성공했다. 두 실행 모두 공용 그룹의 Linux pr-ci 6개와 light-ci 2개, ARM64 1개였다.
+서버와 웹에서 `Remove owned workspace`와 `Stop containers`가 성공했다. 이 결과만으로 실패·취소 뒤 잔여물이 모두 사라졌다고 판정하지 않는다.
+
+| 실행 | 서버 | 웹 단위·E2E |
+| --- | --- | --- |
+| [`231dbaf`](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263) | [XCTest 1,132건 중 10건 skip, 실패 0. Swift Testing 요약 807건](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263/job/159981457753) | [1,359건·898건](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263/job/159981457724) |
+| [`9101014`](https://github.com/object-so/swiftregistry-io/actions/runs/51898738188) | [XCTest 1,132건 중 10건 skip, 실패 0. Swift Testing 요약 807건](https://github.com/object-so/swiftregistry-io/actions/runs/51898738188/job/160457077320) | [1,380건·923건](https://github.com/object-so/swiftregistry-io/actions/runs/51898738188/job/160457077354) |
+
+서버 로그에서 두 실행 ID와 시도 번호 1을 포함한 DB·버킷 이름, `swiftregistry.owner`와 `swiftregistry.run` 라벨을 확인했다.
+두 CI에 포함된 [권한 회수 경합 시험](../p3-auth/impact-and-rollback.md)과 다음 로컬 결과를 구분한다.
+Swift Testing의 CI 집계만으로 개별 skip 수를 단정하지 않는다.
+
+| ID | 입력과 기대 결과 | 로컬 실행과 경계 |
+| --- | --- | --- |
+| `SR-AUTH-595-LOGIN-01` | 저장된 횟수와 같은 서명, 다른 origin, 사용자 검증 누락을 한 가지씩 거부한다. 해당 조건만 유효하게 바꾸면 같은 서명을 허용한다. | `c98320a`의 `OperatorLoginAssertionTests`. `dd16ce6`에서 자동 통과. Swift 6.4.4, macOS ARM64. 운영자 DB 3개 묶음 31건은 skip했다. |
+| `SR-AUTH-595-CLOSE-01` | 결제 잠금을 기다리는 세션을 회수하면 종결을 중단하고 대기를 유지한다. | [미적용 취소의 종결과 대사](../p3-auth/impact-and-rollback.md#미적용-취소의-종결과-대사). 시험 빌드만 확인했다. PostgreSQL을 사용하는 이 시험은 위 CI에 없고 이번에도 실행하지 않았다. |
+| `SR-WEB-594-EXPORT-01` | 가상 인증기로 내보내기를 확인하면 작업 ID와 파일 이름이 일치한다. 잘못된 ID나 응답 유실은 완료로 표시하지 않는다. | `068500f`의 `OperatorAudit.test.tsx`와 `operator.spec.ts`. 모의 API에서 3언어 × 2테마 × 2크기 12건 자동 통과. 실제 파일 보존·감사 정책은 미확인이다. |
+| `SR-DESIGN-607-404-01` | 없는 경로에서 HTTP 404, no-store, 언어별 제목·설명·두 이동 링크를 검사한다. | `068500f`의 `smoke.spec.ts`. 위 12조합 × 2모션 24건 자동 통과. [시안 재대조](design-and-closeout-evidence.md#2026-12-27-시안-재대조)를 참조한다. |
+
+서버는 두 작업으로 시험까지 빌드했다. XCTest 1,134건 중 465건 통과·669건 skip, Swift Testing 807건 중 804건 통과·3건 skip이다.
+SwiftFormat 0.62.1은 파일 624개에서 수정할 곳이 없었고 3개를 건너뛰었다. 처음에 쓴 0.64.8은 기준 커밋에서도 같은 경고가 나왔다.
+웹은 Node 24.14.1, pnpm 9.15.4, Chromium 한 워커로 자동 검증했다. 타입 검사와 빌드, 단위 1,387건, E2E 959건이 통과했다.
+E2E에는 RS 108건과 BK 12건, 위의 12건과 24건이 포함된다. 같은 시험의 선행 실행은 다시 더하지 않는다.
+OpenAPI 관리·읽기 타입 두 파일을 재생성해 기존 파일과 바이트 단위로 대조했다. 차이는 없었다.
+정적 배포 후보의 경로 시험 3건과 자바스크립트를 끈 공개 HTML 57건(언어별 19건)이 통과했다.
+[모의 상태 대조](design-and-closeout-evidence.md#모의-api로-다시-연-다섯-상태) 24건과 원본 응답 검사 1건이 별도로 통과했다.
+독립 실행본에서도 초기 HTML·스모크와 원본 응답 검사 59건이 통과했다.
+원본 검사 1건은 `check-origin.mjs`가 비로그인과 서로 다른 조직의 HTML·Flight·API 응답 38개를 확인한다.
+두 실행에 겹치는 시험은 합산하지 않는다.
+[로컬 검사 절차](../../infra/aws/public-web/README.md)를 따랐다. AWS에 배포하거나 DNS를 바꾸지 않았다.
+로컬 환경에서 DB·Redis·S3 통합, 운영·실제 결제사·외부 인증기 시험을 실행하지 않았다.
+
+[`1984976`](https://github.com/object-so/swiftregistry-io/commit/19849768168e9cc7174beeacb1c8fcb19ff0e8ec)에서
+검사 예외 문서에 허용된 키와 항목별 키를 모두 단언한다. 승인된 대상과 만료일은 바꾸지 않았다.
+복원 거부 시험의 비공개 임시 폴더에서 `umask 077`이 잘못된 권한 예시 0755를 유효한 0700으로 만들어
+같은 사례의 두 단언이 실패했다. 시험 하위 폴더의 권한을 0755로 명시하고 실제 권한도 확인한다.
+Python 3.14.5, PyYAML 6.0.5로 같은 umask에서 `scripts/tests` 전체 347건이 통과했다.
+실패와 skip은 0건이다. Docker와 외부 저장소는 대역을 썼다.
+
+`SR-CLI-605-SETUP-01`은 위 서버 빌드의 CLI로 합성 SwiftPM 패키지에 `setup package`를 실행한 수동 검사다.
+미리 보기에서 파일을 만들지 않고 실제 적용에서 지정한 scope와 예시 URL만 기록하는지 확인했다.
+v0.19.8 태그의 스킬 6개와 `9101014`의 해당 파일은 각각 같은 바이트였다.
+[`9101014` MCP CI](https://github.com/object-so/swiftregistry-io/actions/runs/51898738188/job/160457077325)는 26건 통과, skip 0건이다.
+GHCR 이미지로 CLI를 실행하거나 JFrog에 실제로 연결한 결과는 없다.
 
 ## 다른 문서에 있는 ID
 
@@ -137,9 +184,11 @@ server job에서 skip된 시험은 통과로 세지 않는다. 메일 2건(`test
 | `SR-HOST-587-WT-02` | `LEGACY_APP_ORIGIN_UNTIL`만 미래, 과거, 미래로 바꿔 같은 바이너리를 세 번 기동 | 닫으면 이전 호스트의 로그인과 세션은 409, 새 호스트의 로그인은 200이다. 되돌린 뒤 폐기한 세션 3개는 두 호스트에서 401, 소비한 재설정 토큰은 422, 이전 비밀번호는 401이다. 유효한 세션은 200이고 감사 기록은 남는다. | [작업 트리 실행](#bb11091-작업-트리-실행) | 없음 | 저장소에 없는 임시 스크립트 | `bb11091`(서버 소스는 `c452590`까지 같다) | 수동 | 격리 통합(재설정 토큰은 SQL로 넣음) | [작업 트리 실행](#bb11091-작업-트리-실행) |
 | `SR-HOST-587-WT-03` | app 단독, split 전환, 기한 만료, app 제거, split 되돌림, 이전 바이너리로 app 단독 되돌림을 차례로 실행. 조직 3개, 계정 7개 | 두 되돌림에서 폐기한 세션 4개는 401, 소비한 재설정 토큰은 422, 취소하거나 쓴 초대는 404, 폐기한 API 토큰과 삭제한 패스키는 401이다. 강등된 owner의 결제, 토큰, 감사 조회는 404다. 취소한 주문은 `canceled`를 유지하고 기존 주문은 다시 청구되지 않는다. 판정 106건과 음성 대조 2건 통과, 실패 0. 같은 스크립트로 두 번 실행했다. | 서버 0.19.8과 0.19.4(Swift 6.1 이미지, Linux ARM64), Caddy 2.11.9, PostgreSQL 16.15, Valkey 8.1.13, Node 24.24.0 | `BILLING_ENABLED=true`, `SIGNUP_ENABLED=true`, `MAIL_PROVIDER=smtp`, 요청 한도 100000 | 저장소에 없는 임시 스크립트 | `c452590`(새 바이너리의 소스가 같다는 것은 추정, 이전 바이너리의 소스 SHA는 미확인) | 수동 | 격리 통합(웹, 결제사, SMTP는 대역. 패스키는 소프트웨어 인증기. 이메일 인증과 재설정 토큰은 SQL로 넣음) | 로컬 실행. 보존본 `w10/rollback/run6.log`, `w10/rollback/run7.log` |
 | `SR-HOST-587-WT-04` | 이메일 인증과 비밀번호 재설정을 요청해 SMTP 대역이 받은 메일의 링크로 처리. 이어서 app 단독, split 전환, 기한 만료, app 제거, split 되돌림, 0.19.4로 app 단독 되돌림을 차례로 실행 | 메일 30통이 계정과 용도마다 한 통씩 도착한다. 링크의 첫 사용은 204, 재사용은 422다. 같은 링크를 8건이 동시에 쓰면 1건만 204다. 20건을 동시에 요청해도 한 통이다. 발송 20건이 열린 동안 다른 요청 85건이 모두 200이다. 두 되돌림에서 폐기한 세션, 토큰, 초대, 패스키, 권한과 취소한 주문은 되살아나지 않는다. 0.19.4로 되돌리면 재설정 요청은 202지만 메일은 0통이다. 판정 135건과 음성 대조 2건 통과, 실패 0. 같은 스크립트로 두 번 실행했다. 발송 실패 뒤의 재요청은 이 실행에서 확인하지 않았다. 라벨 `swiftregistry.owner=s18-w11-fixed`의 컨테이너, 볼륨, 네트워크를 지우고 0건임을 확인했다. | 서버 0.19.8(HEAD 빌드)과 0.19.4, Swift 6.1.3, Linux ARM64, Caddy 2.11.9, PostgreSQL 16.15, Valkey 8.1.13, Node 24.24.0 | `BILLING_ENABLED=true`, `SIGNUP_ENABLED=true`, `MAIL_PROVIDER=smtp`, `SMTP_TLS=tls`, 요청 한도 100000 | 저장소에 없는 임시 스크립트 | `15fb52b`(이전 바이너리의 소스 SHA는 미확인) | 수동 | 격리 통합(웹, 결제사, SMTP는 대역. 패스키는 소프트웨어 인증기. API는 한 대) | 로컬 실행. 보존본 `fixed/rollback/run1.log`, `fixed/rollback/run2.log` |
+| `SR-HOST-587-WT-04`(2026-12-25 재실행) | 같은 순서에 링크를 쓴 뒤의 재요청과, 쓰지 않은 링크가 남은 재요청을 더했다 | 링크를 쓴 뒤 다시 요청하면 새 메일이 오고, 쓰지 않은 링크가 있으면 10분 안의 재요청은 메일을 보내지 않는다. 0.19.4로 되돌리면 재설정 요청은 202이고 메일은 0통이다. 메일은 모두 32통, 계정과 용도마다 최대 두 통이다. 판정 136건과 음성 대조 2건 통과, 종료 0. 컨테이너와 네트워크는 0건이고 바이너리 볼륨 2개는 끝난 뒤 지웠다. 앞선 두 번은 스크립트의 메일 수 기대값이 옛 동작(링크를 써도 10분 대기)이어서 종료 1이었다. | `SR-HOST-587-WT-04`와 같다 | `SR-HOST-587-WT-04`와 같다 | 저장소에 없는 임시 스크립트 | `231dbaf442245fd12bf73c72a71a587e639dad1f`(0.19.8로 표시)와 태그 v0.19.4의 `27bf6726a21f0fe8cc08f5165782768cc4e8573f`. 두 커밋의 소스를 꺼내 새로 빌드했고 로그에 커밋과 바이너리 체크섬이 있다. | 수동 | 격리 통합(대역의 범위도 같다) | 로컬 실행. 보존본 `w15/rollback/run1.log`, `w15/rollback/run2.log`, `w15/rollback/run3.log`, `w15/build.log` |
 | `SR-HOST-587-RECOVERY-04`(2026-12-25 재실행) | 합성 계정, 일회용 PostgreSQL과 Mailpit, Next standalone | 이전 비밀번호와 세션, 링크 재사용을 거부한다. 확인 POST 4건, 외부 요청 0건, 서버 시험 1건 통과. 브라우저 출력은 `requestAdmission: not exercised or activated`이므로 메일 요청 접수의 근거가 아니다. 컨테이너, 볼륨, 네트워크 0건, 캡처 삭제 | Swift 6.1.3, Linux ARM64, PostgreSQL 16.15, Mailpit 1.35.1, Playwright 1.65.1, Chromium Headless Shell 159.0.8154.6 | [fixture 표](#fixture-준비-실행-정리)의 계정 복구 | `RecoveryBrowserFixtureTests.testLiveRecoveryConfirmationWithBrowser` | `c452590` | 자동 | 격리 통합 | 로컬 실행. 보존본 `w10/reruns/logs/recovery.log`, `w10/reruns/logs/recovery-next.log`, `w10/reruns/logs/rec.outer` |
 | `SR-HOST-587-ROLLBACK-06`(2026-12-25 재실행) | `test_deploy_transaction.py` 전체 | `c529aac` 63건, `c452590` 66건 통과, 실패와 skip 0. 컨테이너 0건 | Python 3.12.15, git 2.47.3, bash 5.2.37, Linux ARM64 | 없음 | 아래 7개를 포함한 전체 | `c529aac`, `c452590` | 자동 | 격리 통합(Compose와 스모크는 대역) | 로컬 실행. 보존본 `w10/reruns/logs/deploy-old.log`(63건), `w10/reruns/logs/deploy-head.log`(66건). `c452590`은 [c452590 lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975408)에서도 통과 |
 | `SR-HOST-587-WT-05` | 0.19.4와 0.19.8의 API를 같은 PostgreSQL에 붙이고, 같은 이름을 쓰는 Caddy 두 개로 클라이언트마다 연결 주소를 나눠 DNS 일부 반영을 흉내 냈다. 이어서 구운 호스트만 다른 웹 standalone 빌드 2종(app용, console용)과 환경 2종(app 단독, `split`)을 네 가지로 조합했다. | 두 엣지는 각각 0.19.4와 0.19.8에 닿고 로그인은 같은 속성의 쿠키를 발급한다. 이전 엣지가 준비한 주문을 새 엣지에서 확인하고 이전 엣지에서 반복해도 청구는 1건이다. 새 엣지가 준비한 주문에 두 엣지로 확인을 겹쳐 보내면 200과 202이고 청구는 합계 2건이다. 새 엣지에서 강등한 owner는 두 엣지의 결제, 결제 내역, 토큰, 감사 조회가 404다. owner로 연 한국어 화면 35개 가운데 사용자 표식이 있는 29개는 no-store다. app용 빌드와 `split` 환경에서는 console과 app의 `/ko/dashboard`가 서로 307을 보내 반복됐다(6회까지 따라갔다). 네 조합 모두 `Set-Cookie`가 없고 청구는 2건으로 유지됐다. 판정 58건 통과, 실패 0. 라벨 `swiftregistry.owner=s18-w12-cells`의 컨테이너, 볼륨, 네트워크는 끝난 뒤 0건이다. 같은 디렉터리의 앞선 실행 `run2.log`와 `run3.log`에는 실패한 판정이 14건과 18건 있다. 작업자는 하네스 결함과 잘못 쓴 판정 1건이 원인이라고 보고했고, 이 원장은 그 원인을 확인하지 않았다. | 서버 0.19.8과 0.19.4(Linux ARM64), Docker 29.10.2, Caddy 2.11.9, PostgreSQL 16.15, Valkey 8.1.13, Node 24.24.0, Next.js 16.5.0 | `BILLING_ENABLED=true`, `SIGNUP_ENABLED=true`, `MAIL_PROVIDER=smtp`, `SMTP_TLS=tls`, 요청 한도 100000 | 저장소에 없는 임시 스크립트 | 웹 빌드는 `b77516f` 위의 작업 트리다. 0.19.8 바이너리는 공유 빌드 볼륨에 있던 것이고 소스 SHA는 미확인이다. 이전 바이너리의 소스 SHA도 미확인이다. | 수동 | 격리 통합(웹은 `web.Dockerfile` 이미지가 아닌 standalone 빌드, 결제사와 SMTP는 대역, DNS는 연결 주소로 흉내) | 로컬 실행. 보존본 `w12/cells/dns/run4.log`, 스크립트 `w12/cells/dns/run.sh`, `w12/cells/dns/driver.mjs`, `w12/cells/web-build.sh` |
+| `SR-HOST-587-WT-05`(2026-12-25 재실행) | 같은 순서. 웹은 `231dbaf`의 소스로 새로 만든 standalone 빌드 2종 | 판정 58건 통과, 실패 0, 종료 0. 이미지와 환경의 네 조합 앞뒤로 DB 건수가 같다. 컨테이너와 네트워크는 0건이고 바이너리 볼륨 2개는 끝난 뒤 지웠다. | `SR-HOST-587-WT-05`와 같다 | `SR-HOST-587-WT-05`와 같다 | 저장소에 없는 임시 스크립트 | `231dbaf442245fd12bf73c72a71a587e639dad1f`(0.19.8로 표시)와 태그 v0.19.4의 `27bf6726a21f0fe8cc08f5165782768cc4e8573f`. 두 커밋의 소스를 꺼내 새로 빌드했고 로그에 커밋과 바이너리 체크섬이 있다. | 수동 | 격리 통합(대역의 범위도 같다) | 로컬 실행. 보존본 `w15/dns/run1.log`, `w15/dns/web-build.log`, `w15/build.log` |
 
 ID에 `-WT-`가 있는 행은 작업 트리나 임시 스크립트의 실행에 이 원장이 붙인 이름이며 이슈 코멘트에는 없다. `(2026-12-25 재실행)`이 붙은 행은 새 관측이며 처음 행의 빈칸을 채우지 않는다.
 
@@ -209,7 +258,7 @@ ID에 `-WT-`가 있는 행은 작업 트리나 임시 스크립트의 실행에 
 | 호스트 전환(#587) | `RUN_HOST_MIGRATION_LIVE_TESTS=1`, `HOST_MIGRATION_LIVE_RUN_ID`(소문자 16진수 12~24자), `HOST_MIGRATION_LIVE_PHASE=before` 또는 `after`. DB 이름은 `swiftregistry_test_host_live_<실행 ID>`이고 `before`는 빈 스키마를 요구한다. | `swift test --package-path server --filter HostMigrationBrowserFixtureTests` | `after`가 통과하면 시험이 스키마를 되돌린다. `before`는 다음 단계를 위해 스키마를 남긴다. 서버는 `POST /api/__host_fixture/complete`에 `X-Host-Fixture: <실행 ID>`를 보내면 끝난다. 컨테이너, 볼륨, 네트워크는 라벨 `swiftregistry.owner=<실행 이름>`으로 지운다. 명령은 [정리 명령](../p2-host-org/infra-transition.md#격리-fixture의-정리-명령)에 있다. 2026-12-25에 SIGKILL로 중단한 fixture에서 실행해 컨테이너 5개, 볼륨 2개, 네트워크 1개가 모두 0건이 됐다. 인증서와 시크릿은 실행 디렉터리와 함께 지운다. 이 실행은 임시 스크립트의 fixture를 썼고 `HostMigrationBrowserFixtureTests`를 실행하지 않았다. 실행 기록([#587](https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-7505041978))에는 컨테이너와 인증서의 부재를 확인했다고 적혀 있다. |
 | 계정 복구(#587) | `RUN_RECOVERY_LIVE_TESTS=1`, `RECOVERY_LIVE_RUN_ID`(16진수 12~32자), `RECOVERY_LIVE_APP_URL`, `MAILPIT_TEST_URL`. DB 이름은 `swiftregistry_test_recovery_live_<실행 ID>`이다. | `swift test --package-path server --filter RecoveryBrowserFixtureTests`와 `pnpm --dir web run e2e:recovery-live` | [복구 시험 절차](../../web/e2e/RECOVERY-LIVE.md)에 따라 종료 요청을 보내고 Swift 시험의 최종 결과를 기다린다. 시험이 자기 스키마를 되돌린다. |
 | 메일 | `RUN_MAILPIT_INTEGRATION_TESTS`, `RUN_SMTP_INTEGRATION_TESTS`, `RUN_OPERATOR_SMTP_INTEGRATION_TESTS` | `swift test --package-path server --filter <시험 이름>` | 링크 소비 시험(`AccountActionTokenDBTests`)은 끝날 때 스키마를 되돌린다. 메일 fixture도 같은 [정리 명령](../p2-host-org/infra-transition.md#격리-fixture의-정리-명령)을 쓴다. 2026-12-25에 SMTP 대역과 PostgreSQL로 만든 fixture에서 실행해 컨테이너 2개, 볼륨 1개, 네트워크 1개가 모두 0건이 됐고 PostgreSQL의 익명 볼륨도 사라졌다. Mailpit 이미지로는 실행하지 않았다. `make dev-down`은 개발용 Compose 전체를 내리는 명령이라 격리 실행의 정리 명령으로 쓰지 않는다. 실행 기록([#587](https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-7526269939))에는 컨테이너와 임시 CA를 제거했다고 적혀 있다. |
-| 서버 통합 | `RUN_DB_INTEGRATION_TESTS=1`, `RUN_REDIS_INTEGRATION_TESTS=1`, `RUN_S3_INTEGRATION_TESTS=1` | `swift test --package-path server` | 시험이 스키마를 되돌리고 러너가 서비스 컨테이너를 제거한다. 결제 시험(`TossBillingDBTests`), 운영자 초기 설정 시험(`OperatorBootstrapDBTests`), CLI 시험(`CLIBoundaryTests`)은 별도 이름의 DB를 만들고 끝나면 지운다. `75d8502`부터 CI의 기본 DB는 `swiftregistry_ci_<실행 ID>_<시도 번호>`, 버킷은 `swiftregistry-ci-<실행 ID>-<시도 번호>`이고, job과 서비스 컨테이너에 라벨 `swiftregistry.owner`와 `swiftregistry.run`이 붙는다. 이 이름과 라벨을 쓴 CI 실행은 아직 없다. 그 전의 CI는 고정 이름 `swiftregistry`와 `swiftregistry-artifacts`를 썼고 실행별 소유 표식이 없었다. 시험을 취소하면 중단된 시험의 DB가 남을 수 있고 PostgreSQL 서비스 컨테이너를 제거할 때 함께 사라진다([실행별 소유 표식과 회수](#실행별-소유-표식과-회수)). |
+| 서버 통합 | `RUN_DB_INTEGRATION_TESTS=1`, `RUN_REDIS_INTEGRATION_TESTS=1`, `RUN_S3_INTEGRATION_TESTS=1` | `swift test --package-path server` | 시험이 스키마를 되돌리고 러너가 서비스 컨테이너를 제거한다. 결제 시험(`TossBillingDBTests`), 운영자 초기 설정 시험(`OperatorBootstrapDBTests`), CLI 시험(`CLIBoundaryTests`)은 별도 이름의 DB를 만들고 끝나면 지운다. `75d8502`부터 CI의 기본 DB는 `swiftregistry_ci_<실행 ID>_<시도 번호>`, 버킷은 `swiftregistry-ci-<실행 ID>-<시도 번호>`이고, job과 서비스 컨테이너에 라벨 `swiftregistry.owner`와 `swiftregistry.run`이 붙는다. [후속 CI 두 건](#2026-12-27-실행-근거-대조)에서 이 이름과 라벨을 확인했다. 그 전의 CI는 고정 이름 `swiftregistry`와 `swiftregistry-artifacts`를 썼고 실행별 소유 표식이 없었다. 시험을 취소하면 중단된 시험의 DB가 남을 수 있고 PostgreSQL 서비스 컨테이너를 제거할 때 함께 사라진다([실행별 소유 표식과 회수](#실행별-소유-표식과-회수)). |
 | 선택 시험 | `RUN_SEARCH_PERF`, `RUN_SWIFTPM_LIVE_TESTS`, `RUN_SWIFTPM_TRUSTED_OIDC_LIVE_TESTS`, `RUN_CANDIDATE_OSV_OFFLINE_LIVE_TESTS` | 위와 같다. | 플래그가 없으면 skip되며 통과로 세지 않는다. 서명 발행 시험은 CI server job에서 `scripts/server-signed-tls.py`가 플래그를 켠다. |
 | 웹 E2E | `pnpm --dir web run e2e:install`. 응답은 `web/e2e/mock-api-server.mjs`가 만든다. | `pnpm --dir web run e2e` | CI는 재시도 1회, 작업자 1개다. 끝나면 작업 경로를 비우고 러너가 컨테이너를 제거한다. `5c7f9b4`부터 `web/playwright.config.ts`가 실행마다 `sr-e2e-<실행 ID 또는 local>-<시도 번호 또는 PID>-*` 임시 디렉터리를 만들어 `E2E_RUN_DIR`과 `TMPDIR`로 넘긴다. 브라우저 프로필과 Vite 캐시는 그 안에 있고, 프로세스가 끝날 때 디렉터리를 지운다. SIGTERM과 SIGHUP은 SIGINT로 바꿔 같은 정리 경로를 탄다. 보존하는 파일은 `web/test-results`(또는 `--output` 경로)의 trace와 오류 기록뿐이며, 이 경로는 실행 표식이 없는 고정 경로다. 모의 계정과 토큰은 모의 API의 메모리에만 있다. 로컬 실행 결과는 [실행별 소유 표식과 회수](#실행별-소유-표식과-회수)에 있다. SIGKILL 뒤의 회수는 미확인이다. |
 | 릴리스 격리와 복원(#595, #606) | 빌드한 서버 바이너리와 Docker. PostgreSQL과 Redis 이미지의 기본값은 digest로 고정되어 있다. 객체 저장소는 서명과 만료를 검사하는 대역이다. | `python3 scripts/test-release-quarantine.py --server-binary <바이너리>` | 라벨 `swiftregistry.run=<실행 ID>`가 붙은 컨테이너, 볼륨, 네트워크만 지우고 0건인지 다시 조회한다. 남으면 실패로 끝난다. SIGKILL 뒤의 회수는 미확인이다. |
@@ -224,7 +273,7 @@ ID에 `-WT-`가 있는 행은 작업 트리나 임시 스크립트의 실행에 
 
 ### 실행별 소유 표식과 회수
 
-2026-12-25에 `b77516f` 위의 커밋 전 작업 트리에서 로컬로 실행했다. 변경은 뒤이어 `75d8502`(CI의 DB, 버킷, 라벨)와 `5c7f9b4`(웹 E2E)로 커밋했고, 커밋 뒤에는 다시 실행하지 않았다. 실행한 작업 트리와 커밋한 내용이 같은지는 대조하지 않았다. 새 이름과 라벨을 쓴 CI 실행은 아직 없다. 로그 경로는 [읽는 방법](#읽는-방법)에 적은 로컬 보존본을 기준으로 한다.
+2026-12-25에 `b77516f` 위의 커밋 전 작업 트리에서 로컬로 실행했다. 변경은 뒤이어 `75d8502`(CI의 DB, 버킷, 라벨)와 `5c7f9b4`(웹 E2E)로 커밋했고, 커밋 뒤에는 다시 실행하지 않았다. 실행한 작업 트리와 커밋한 내용이 같은지는 대조하지 않았다. 이후 [두 develop 실행](#2026-12-27-실행-근거-대조)에서 새 이름과 라벨을 확인했다. 로그 경로는 [읽는 방법](#읽는-방법)에 적은 로컬 보존본을 기준으로 한다.
 
 | ID | 이슈 | 표식 | 정상 | 실패 | 취소(SIGTERM) | 도구와 플래그 | 로그 |
 |---|---|---|---|---|---|---|---|
@@ -232,8 +281,12 @@ ID에 `-WT-`가 있는 행은 작업 트리나 임시 스크립트의 실행에 
 | `SR-OWNER-598-PAGE-01` | #598, #606 | 위와 같다 | `SearchDBTests.testDeterministicPaginationHasNoGapsOrOverlaps` 통과(위 정상 실행에 포함) | 같은 시험이 그 이름의 DB가 없어 연결에서 실패했다(위 실패 실행에 포함). 자료를 만든 뒤 실패했을 때의 회수는 보여 주지 않는다. | 이 시험이 시작된 뒤 SIGTERM을 보냈다. PostgreSQL에는 기본 DB만 남았다. | 위와 같다 | `w12/owner/fs-ok.log`, `w12/owner/fs-fail.log`, `w12/owner/fs-term598.log` |
 | `SR-OWNER-605-SKILL-01` | #605 | 임시 디렉터리 `sr-skill-605-<실행>-*`와 `owner.json`, 별도 `CODEX_HOME` | 스킬 6개 설치, 활성 6개, 오류 0. 제거 뒤 활성 0, 오류 0 | 설치 뒤 일부러 오류(`RuntimeError`)를 냈다. | 설치 뒤 대기 중에 SIGTERM을 보냈다. 로그는 `READY`에서 끝난다. | codex-cli 0.180.0, `skills/list`, `forceReload: true` | `w12/owner/sk-ok.log`, `w12/owner/sk-fail.log`, `w12/owner/skill-term.log` |
 | `SR-OWNER-607-E2E-01` | #607 | 실행 디렉터리 `sr-e2e-<실행>-*`, 환경 변수 `E2E_RUN_DIR` | `select`, `smoke`, `auth` 스펙의 42건 통과 | 1건 실패 | 1건 통과, 2건 중단, 35건 미실행. SIGHUP은 2건 통과, 1건 중단, 29건 미실행. `pnpm run e2e`에 보낸 SIGTERM도 2건 통과, 1건 중단, 29건 미실행이고 pnpm이 종료 코드 130을 출력했다. | Playwright 1.65.1(저장소 고정은 1.66.0), Node 26.13.1, macOS arm64, `CI=1` | `w12/owner/final-normal.log`, `w12/owner/final-failure.log`, `w12/owner/final-term.log`, `w12/owner/final-hup.log`, `w12/owner/final-pnpm-term.log` |
+| `SR-OWNER-605-SKILL-02` | #605 | `SR-OWNER-605-SKILL-01`과 같다 | 활성 6개, 제거 뒤 0개. 종료 0 | 설치 뒤 `RuntimeError`. 종료 1 | 대기 중 SIGTERM. 신호 직전 디렉터리 1개, 프로세스 4개. 종료 143 | codex-cli 0.180.0, `231dbaf` | `w15/skill.log` |
+| `SR-OWNER-607-E2E-02` | #607 | `SR-OWNER-607-E2E-01`과 같다 | `smoke`, `select`, `auth` 45건 통과. 종료 0 | 제한 시간을 1ms로 두어 1건 실패, 31건 미실행. 종료 1 | SIGTERM과 SIGHUP에서 각각 3건 통과, 1건 중단, 9건 미실행. 신호 직전 디렉터리 1개, 프로세스 6개, 수신 포트 2개. 종료 130 | Playwright 1.65.1(저장소 고정은 1.66.0), Node 24.14.1, macOS arm64, `231dbaf` | `w15/e2e.log`, `w15/e2e-normal.log`, `w15/e2e-failure.log`, `w15/e2e-term.log`, `w15/e2e-hup.log` |
 
 DB 실행 네 건의 로그는 PostgreSQL 컨테이너를 제거한 뒤 소유 컨테이너, 볼륨, 네트워크, 실행 디렉터리가 0건이었다고 기록한다(`REMAIN`). 그 밖의 종료 코드와, 스킬·E2E 실행 뒤의 부재 확인은 스크립트가 화면에만 출력해서 보존한 로그에 없다. 작업자는 종료 코드를 DB와 스킬 실행에서 정상 0, 실패 1, SIGTERM 143으로, E2E에서 정상 0, 실패 1, 신호 세 경우 130으로 보고했고, 스킬과 E2E 실행 뒤에 남은 프로세스와 디렉터리가 0건이었다고 보고했다. 검증자는 E2E의 정상, 실패, SIGTERM과 스킬 설치를 따로 다시 실행했다(`w12/verifier/pw-1.log` 42건 통과, `w12/verifier/pw-2.log` 1건 실패, `w12/verifier/pw-0.log` 4건 통과·2건 중단·36건 미실행, `w12/verifier/skw.log`). 도구 버전은 작업자 보고에서 옮겼다. SIGKILL 뒤의 회수, GitHub 러너에서의 실행, `trusted-oidc-fixture` job은 확인하지 않았다.
+
+`SR-OWNER-605-SKILL-02`와 `SR-OWNER-607-E2E-02`는 앞 실행의 로그에 없던 종료 코드와 부재 확인을 남기려고 `231dbaf`에서 다시 실행한 결과다. 모든 경우에 실행 디렉터리와 소유 프로세스가 0건이었고 E2E는 수신 포트도 0건이었다. E2E 뒤에는 Playwright가 스펙을 변환해 두는 공용 캐시(`playwright-transform-cache-*`)만 `TMPDIR`에 남았다. 이 캐시에는 시험 자료나 자격이 없다. `SR-SKILL-605-EVIDENCE-01`은 공개 자료를 읽기만 하고 계정, DB, 토큰을 만들지 않으므로 실패와 취소 뒤의 자료 회수를 적용하지 않는다. CLI를 빌드한 컨테이너, 이미지, 소스의 회수는 링크한 코멘트에 있다. 서명 다운로드 시험의 버킷 이름(`signed-download-fixture`)은 고정이지만 job마다 새로 만들고 지우는 MinIO 컨테이너 안에만 있다.
 
 작업자는 `scripts/tests`의 `test_ci_signed_tls`(22건), `test_ci_policy`(29건), `test_minio_ci`(18건), `test_release_quarantine`(4건), `test_ci_docker_resources`(6건)와 actionlint 1.7.12가 통과했다고 보고했다. 이 실행의 로그는 보존본에서 찾지 못했다.
 
@@ -317,9 +370,9 @@ DB 실행 네 건의 로그는 PostgreSQL 컨테이너를 제거한 뒤 소유 �
 | `SR-MIRROR-606-ROUNDTRIP-02`(2026-12-25 재실행) | 저장소 fixture ZIP 596바이트의 발행, 중복, 잘린 ZIP | 201, 409, 422. 바이트 일치. 릴리스 1, 아티팩트 1, 성공 감사 1, 반려 감사 2, 객체 1. 1건 통과 | Swift 6.1.3, Linux ARM64, PostgreSQL 16.15, MinIO `RELEASE.2025-09-07T16-13-09Z.swiftregistry.1`(amd64 에뮬레이션) | `RUN_DB_INTEGRATION_TESTS=1` | 임시 시험 `testW10RepublishDuplicateAndTruncatedArchiveOnMinIO` | `c452590` | 수동 | 격리 통합(운영 샘플 대신 합성 ZIP) | 로컬 실행. 보존본 `w10/reruns/logs/head.log` |
 | `SR-MIRROR-606-LIVE-CLI-03` | 공개 샘플 소비와 `mirror check` | registry pin 1개. 매핑 없는 Git pin은 종료 1 | CLI 0.19.3, Swift 6.1.3, Linux ARM64 | `--deny-public-host` | 해당 없음 | `c529aac` | 수동 | 외부 읽기 | [#606](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7523635890) |
 | `SR-MIRROR-606-RETRY-04` | 512바이트에서 끊긴 뒤 정상 응답 | 첫 빌드 실패, 재시도 성공 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 미확인 | 수동 | 격리 통합(ZIP은 공개 샘플) | [#606](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7523842321) |
-| `SR-MIRROR-606-RETRY-04`(2026-12-25 재실행) | 1,345바이트 ZIP을 512바이트에서 중단한 뒤 정상 응답 | 첫 빌드 종료 1, `Package.resolved` 없음. 재시도 종료 0, registry pin 1개 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 해당 없음(SwiftPM과 대역 Registry만 사용) | 수동 | 격리 통합(합성 ZIP) | 로컬 실행. 보존본에는 스크립트(`w10/reruns/reg/run.sh`)만 있고 출력 로그는 찾지 못했다. |
+| `SR-MIRROR-606-RETRY-04`(2026-12-25 재실행) | 1,345바이트 ZIP을 512바이트에서 중단한 뒤 정상 응답 | 첫 빌드 종료 1, `Package.resolved` 없음. 재시도 종료 0, registry pin 1개 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 해당 없음(SwiftPM과 대역 Registry만 사용) | 수동 | 격리 통합(합성 ZIP) | 로컬 실행. 첫 재실행의 출력 로그는 보존본에 없다. 같은 날 같은 스크립트로 다시 실행해 같은 결과를 얻었고 로그를 `w15/reg/all.log`에 남겼다. 정상, 소비자 실패, SIGTERM의 종료 코드는 0, 1, 143이며 세 경우 모두 소유 라벨의 컨테이너, 네트워크, 볼륨이 0건이었다. |
 | `SR-MIRROR-606-RETRY-05` | 크기가 같고 해시가 다른 ZIP | 체크섬 오류로 거부, 원본으로 다시 받아 성공 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 미확인 | 수동 | 격리 통합(ZIP은 공개 샘플) | [#606](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7524028764) |
-| `SR-MIRROR-606-RETRY-05`(2026-12-25 재실행) | 크기가 같고 타임스탬프가 다른 ZIP | 체크섬 오류로 종료 1. 원본으로 재시도하면 종료 0, pin 1개 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 해당 없음(위와 같음) | 수동 | 격리 통합(합성 ZIP) | 로컬 실행. 보존본에는 스크립트(`w10/reruns/reg/run.sh`)만 있고 출력 로그는 찾지 못했다. |
+| `SR-MIRROR-606-RETRY-05`(2026-12-25 재실행) | 크기가 같고 타임스탬프가 다른 ZIP | 체크섬 오류로 종료 1. 원본으로 재시도하면 종료 0, pin 1개 | Swift 6.1.3, Linux ARM64 | 없음 | 해당 없음 | 해당 없음(위와 같음) | 수동 | 격리 통합(합성 ZIP) | 로컬 실행. 첫 재실행의 출력 로그는 보존본에 없다. `SR-MIRROR-606-RETRY-04`와 같은 재실행에서 같은 결과를 얻었다(`w15/reg/all.log`). |
 | `SR-OPS-606-QUOTA-CI-01` | 요금제가 허용하지 않는 비공개 패키지, 다른 조직의 이름, 예약된 이름, 중복 이름, 감사 저장 실패 | 한도와 이름 충돌을 거부하고 이름을 남기지 않는다. 생성 감사는 1건이고 감사가 실패하면 생성도 되돌린다. 1건 통과 | Swift 6.1.3, Linux x86_64, PostgreSQL 16.15 | `RUN_DB_INTEGRATION_TESTS=1` | `PackageAccessDBTests.testPackageBootstrapEnforcesNamespaceQuotaDuplicateAndAtomicAudit` | `d23ce86` | 자동 | 격리 통합 | [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675156) |
 | `SR-OPS-606-QUOTA-CI-02` | 저장량이 10,000,000,000바이트이거나 1바이트 넘은 조직의 공개 발행 | 한도 초과로 거부하고 아티팩트는 1건 그대로다. 1건 통과 | Swift 6.1.3, Linux x86_64, PostgreSQL 16.15 | `RUN_DB_INTEGRATION_TESTS=1` | `BillingDBTests.testStorageAtOrAboveLimitRejectsNewPublicPublish` | `d23ce86` | 자동 | 격리 통합 | [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675156) |
 | `SR-OPS-606-QUOTA-CI-03` | 저장소 대역이 한도 초과를 돌려주는 발행 요청 | 403과 `package.publish.denied` 감사. 1건 통과 | Swift 6.1.3, Linux x86_64 | 없음 | `PublishAuditTests.testPlanLimitReturns403ProblemAndDeniedAudit` | `d23ce86` | 자동 | 서버 단위 시험(저장소 대역) | [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675156) |
@@ -328,15 +381,16 @@ DB 실행 네 건의 로그는 PostgreSQL 컨테이너를 제거한 뒤 소유 �
 | `SR-OPS-606-JOBS-CI-02` | 웹훅과 알림 메일의 전송 대역. 500 응답, 메일 전송 실패 | 전송 시점에 작업 기록이 이미 커밋되어 있다. 웹훅은 전달마다 최대 6회 시도하고 실패가 10회 쌓이면 비활성화된다. 메일은 60초, 이어서 120초 뒤에 다시 시도해 전달된다. 3건 통과 | Swift 6.1.3, Linux x86_64, PostgreSQL 16.15 | `RUN_DB_INTEGRATION_TESTS=1` | `ObservationDBTests.testWebhookAndMailSendAfterSchedulerCommit`, `ObservationDBTests.testWebhookSecretOnceQueueSignatureRetriesAndDisable`, `ObservationDBTests.testNotificationMailRetryRespectsBackoffAndPersistsAttempt` | `d23ce86` | 자동 | 격리 통합(수신처는 대역) | [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675156) |
 | `SR-OPS-606-RESTORE-CI-01` | 실제 `restore-drill.sh`와 Docker 명령 대역. 복원 실패, 정리 실패, SIGTERM, 아티팩트 2개 | 정상이면 내용 불일치 0건이다. 복원이나 정리가 실패하면 0이 아닌 값으로 끝난다. 자기 자원만 지우고 다른 자원은 남긴다. 9건 통과 | Python 3.12.15 | 없음 | `test_restore_drill_lifecycle.py`의 8건, `test_restore_drill.py`의 `test_readiness_does_not_accept_initialization_only_unix_server` | `d23ce86` | 자동 | 스크립트 시험(Docker와 저장소는 대역). 실제 데이터 복원의 근거가 아니다. | [lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675240) |
 | `SR-OPS-606-RESTORE-01` | 합성 DB 행 1개와 S3 객체 1개, 첫 바이트를 바꾼 백업 | 정상은 불일치 0건, 종료 0. 손상은 불일치 1건, 종료 1. 컨테이너, 네트워크, 이미지, 임시 경로의 부재를 확인했다. | PostgreSQL 16(ARM64), MC `sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780`(설치 프로파일의 고정값). MC 릴리스 이름과 MinIO 버전 미확인 | 미확인 | 해당 없음 | `a4a1288` | 수동 | 격리 통합 | [#124](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-7401924200) |
-| `SR-OPS-606-RESTORE-01`(2026-12-25 재실행) | 합성 DB 행 1개와 S3 객체 1개, 첫 바이트를 바꾼 백업 | 정상은 불일치 0건, 종료 0. 손상은 불일치 1건, 종료 1. 컨테이너와 네트워크 0건 | PostgreSQL 16.15(ARM64), MinIO `RELEASE.2025-09-07T16-13-09Z.swiftregistry.1`, MC `RELEASE.2025-08-13T08-35-41Z`(둘 다 소스 빌드, amd64 에뮬레이션) | `DRILL_MEMORY_STORAGE=1`, `DRILL_CHECKSUM_LIMIT=0` | 해당 없음(`scripts/restore-drill.sh`) | `c452590` | 수동 | 격리 통합 | 로컬 실행. 보존본에는 스크립트(`w10/reruns/drill/run.sh`)와 입력만 있고 출력 로그는 찾지 못했다. |
+| `SR-OPS-606-RESTORE-01`(2026-12-25 재실행) | 합성 DB 행 1개와 S3 객체 1개, 첫 바이트를 바꾼 백업 | 정상은 불일치 0건, 종료 0. 손상은 불일치 1건, 종료 1. 컨테이너와 네트워크 0건 | PostgreSQL 16.15(ARM64), MinIO `RELEASE.2025-09-07T16-13-09Z.swiftregistry.1`, MC `RELEASE.2025-08-13T08-35-41Z`(둘 다 소스 빌드, amd64 에뮬레이션) | `DRILL_MEMORY_STORAGE=1`, `DRILL_CHECKSUM_LIMIT=0` | 해당 없음(`scripts/restore-drill.sh`) | `c452590` | 수동 | 격리 통합 | 로컬 실행. 보존본에는 스크립트(`w10/reruns/drill/run.sh`)와 입력만 있고 출력 로그는 찾지 못했다. 로그는 두 번째 재실행에 있다. |
+| `SR-OPS-606-RESTORE-01`(2026-12-25 두 번째 재실행) | 같은 입력에 SIGTERM을 더했다 | 정상은 불일치 0건, 종료 0. 손상은 불일치 1건, 종료 1. SIGTERM은 컨테이너 1개가 떠 있을 때 보냈고 종료 143이다. 세 경우 모두 컨테이너와 네트워크가 0건이고, 끝난 뒤 볼륨과 이미지도 0건이다. | PostgreSQL 16.15(ARM64), MinIO `RELEASE.2025-09-07T16-13-09Z.swiftregistry.1`, MC `RELEASE.2025-08-13T08-35-41Z`(둘 다 Go 1.27.5 소스 빌드, amd64 에뮬레이션) | `DRILL_MEMORY_STORAGE=1`, `DRILL_CHECKSUM_LIMIT=0` | 해당 없음(`scripts/restore-drill.sh`) | `44bd5bb` | 수동 | 격리 통합 | 로컬 실행. 보존본 `w15/drill/all.log` |
 | `SR-OPS-606-ENTERPRISE-CI-01` | Compose와 Helm 설정 파일, 설치 템플릿, 릴리스 workflow | 외부 요청 차단 설정이 API와 워커의 설정 파일에 있고 Enterprise 설정의 결제는 꺼져 있다. 템플릿이 정본과 같고 릴리스 스크립트에서 서명 확인이 업로드보다 앞선다. 9건 통과 | Python 3.12.15 | 없음 | `test_enterprise_configuration.py`의 4건, `test_enterprise_release.py`의 4건, `test_enterprise_template.py`의 1건 | `d23ce86` | 자동 | 설정 검사. 게이트웨이 동작의 근거가 아니다. | [lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675240) |
 | `SR-OPS-606-ENTERPRISE-01` | 일회용 Ubuntu 24.04 가상 머신의 빈 Docker, 합성 TLS 인증서 | v0.19.1의 `config`, `pull`, `up --no-build`, `smoke` 실행. 스모크 26건 통과, 실패 0. 가상 머신 프로세스와 실행별 파일의 부재를 확인했다. | Docker 29.1.3, Compose 2.40.3 | `--no-build` | 해당 없음 | v0.19.1(`7b29bcf`) | 수동 | 격리 통합 | [#125](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7482474604) |
 | `SR-OPS-606-QUARANTINE-WT-01` | 공개·비공개 패키지의 1.1.0과 1.2.0 가운데 1.2.0을 격리한 뒤 복원 | 격리 중 1.2.0은 목록과 검색에서 빠지고 메타데이터, 매니페스트, ZIP, 이전 ETag 요청이 404다. 1.1.0은 200이다. 격리 전에 받은 서명 URL은 60초 뒤 403이다. 새 SwiftPM 캐시는 1.1.0을, 복원 뒤에는 1.2.0을 고른다. 이미 받은 사본은 남는다. | [작업 트리 실행](#bb11091-작업-트리-실행) | 없음 | `scripts/test-release-quarantine.py` | `02b4e4c` | 자동 | 격리 통합(객체 저장소는 대역, 격리 행은 SQL로 넣음) | [작업 트리 실행](#bb11091-작업-트리-실행). CI에 연결되어 있지 않다 |
 | `SR-OPS-606-QUARANTINE-WT-02` | 성공, 실패, 취소로 끝난 실행과 지워지지 않는 자원, 서명 URL의 서명과 기한 | 자기 실행의 자원만 지우고, 남은 자원이 있으면 실패한다. 3건 통과 | Python 3.12.15 | 없음 | `test_release_quarantine.py`의 `test_every_exit_reclaims_only_this_run`, `test_a_resource_that_stays_fails_the_run`, `test_signed_url_needs_its_signature_and_lifetime` | `02b4e4c` | 자동 | 스크립트 시험(Docker는 대역) | [작업 트리 실행](#bb11091-작업-트리-실행), [c452590 lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975408) 통과 |
 | `SR-OPS-606-QUARANTINE-CACHE-WT-01` | 공유 캐시 대역에 1.2.0의 메타데이터, 매니페스트, ZIP과 목록, 검색 응답을 채운 뒤 격리하고 복원 | 익명 패키지 응답은 `public, no-cache, must-revalidate`여서 캐시가 보관하더라도 매번 원본에 다시 묻는다. 캐시에 이전 ZIP이 남아 있어도 격리 중 1.2.0은 404이고 복원 뒤에는 200과 같은 바이트다. `/availability`만 `max-age=60`으로 원본 요청 없이 재사용된다. 토큰을 제시한 200, 303, 404는 `private, no-store`이고 보관되지 않는다. 격리 직후 서명 URL은 60초 중 59.5초가 남아 200이고 만료 뒤에는 403이다. 전체 판정 103건 통과, 실패 0. | 서버 0.19.8, Swift 6.4.4, macOS ARM64, Python 3.14.5, PostgreSQL 16.15, Valkey 8.1.13 | `--redis-image valkey/valkey:8-alpine` | `scripts/test-release-quarantine.py` | `c452590` 위의 작업 트리 | 자동 | 격리 통합(공유 캐시와 객체 저장소는 대역, 격리 행은 SQL로 넣음) | 로컬 실행, CI 미확인. 보존본 `w10/cache/success.log`, `w10/cache/failure.log`, `w10/cache/sigterm.log`. 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
-| `SR-OPS-606-QUARANTINE-CACHE-WT-02` | 응답 헤더 조합 12종, 304 재검증, 원본 중단 | 캐시 대역이 Cache-Control, Vary, Authorization 규칙을 지키고 원본이 멈추면 사본을 내주지 않는다. 1건 통과. 규칙을 깨뜨린 사본 10종에서는 모두 실패했다. | Python 3.14.5, macOS ARM64 | 없음 | `test_release_quarantine.py`의 `test_shared_cache_follows_the_response_headers` | `c452590` 위의 작업 트리 | 자동 | 스크립트 시험(원본은 대역) | 로컬 실행, CI 미확인. 출력 로그는 보존본에서 찾지 못했다. 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
+| `SR-OPS-606-QUARANTINE-CACHE-WT-02` | 응답 헤더 조합 12종, 304 재검증, 원본 중단 | 캐시 대역이 Cache-Control, Vary, Authorization 규칙을 지키고 원본이 멈추면 사본을 내주지 않는다. 1건 통과. 규칙을 깨뜨린 사본 10종에서는 모두 실패했다. | Python 3.14.5, macOS ARM64 | 없음 | `test_release_quarantine.py`의 `test_shared_cache_follows_the_response_headers` | `c452590` 위의 작업 트리 | 자동 | 스크립트 시험(원본은 대역) | 첫 실행의 출력 로그는 보존본에서 찾지 못했다. 커밋한 시험은 `b77516f`의 [lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51728631476/job/159912287448)에서 통과했고, `231dbaf`에서 로컬로 실행한 파일 전체도 4건 통과, skip 0이다(`w15/quarantine-unit.log`). 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
 | `SR-OPS-606-QUARANTINE-CACHE-WT-03` | `SR-OPS-606-QUARANTINE-CACHE-WT-01`과 같은 입력에 익명 404의 헤더 단언을 추가 | 격리된 1.2.0의 메타데이터, 매니페스트, ZIP은 익명 404이고 `Cache-Control`이 `public, no-cache, must-revalidate`다. 공유 캐시 대역은 404를 보관하더라도 매번 원본에 다시 묻고, 복원 뒤에는 200과 같은 바이트를 돌려준다. 판정 106건 통과, 실패 0. | 서버 0.19.8, Swift 6.4.4, macOS ARM64, Python 3.14.5, PostgreSQL 16.15, Valkey 8.1.13 | `--redis-image valkey/valkey:8-alpine` | `scripts/test-release-quarantine.py` | 서버는 `15fb52b`, 스크립트는 그 위의 작업 트리 | 자동 | 격리 통합(공유 캐시와 객체 저장소는 대역, 격리 행은 SQL로 넣음) | 로컬 실행, CI 미확인. 보존본 `fixed/quarantine.log`. 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
-| `SR-OPS-606-QUARANTINE-CACHE-WT-04` | 응답 헤더 조합 12종, 404 뒤에 200이 돌아오는 경우 2종, 304 재검증, 원본 중단 | 헤더가 있는 404는 보관하되 다시 묻고, 헤더가 없는 404는 보관하지 않는다. 1건 통과. 같은 파일의 전체 시험은 4건 통과, skip 0. | Python 3.14.5, macOS ARM64 | 없음 | `test_release_quarantine.py`의 `test_shared_cache_follows_the_response_headers` | `15fb52b` 위의 작업 트리 | 자동 | 스크립트 시험(원본은 대역) | 로컬 실행, CI 미확인. 출력 로그는 보존본에서 찾지 못했다. 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
+| `SR-OPS-606-QUARANTINE-CACHE-WT-04` | 응답 헤더 조합 12종, 404 뒤에 200이 돌아오는 경우 2종, 304 재검증, 원본 중단 | 헤더가 있는 404는 보관하되 다시 묻고, 헤더가 없는 404는 보관하지 않는다. 1건 통과. 같은 파일의 전체 시험은 4건 통과, skip 0. | Python 3.14.5, macOS ARM64 | 없음 | `test_release_quarantine.py`의 `test_shared_cache_follows_the_response_headers` | `15fb52b` 위의 작업 트리 | 자동 | 스크립트 시험(원본은 대역) | 첫 실행의 출력 로그는 보존본에서 찾지 못했다. 커밋한 시험은 `b77516f`의 [lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51728631476/job/159912287448)에서 통과했고, `231dbaf`에서 로컬로 실행한 파일 전체도 4건 통과, skip 0이다(`w15/quarantine-unit.log`). 스크립트와 단위 시험은 `d93d342`에 커밋했다. |
 | `SR-DESIGN-607-ARCHIVE-01` | 최종 시안 ZIP | 항목 28개와 SHA-256 일치 | 미확인 | 없음 | 해당 없음 | 해당 없음 | 수동 | 로컬 파일 | [#607](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7474359827) |
 | `SR-DESIGN-607-PUBLIC-02` | 운영 익명 화면: 홈, 문서 목록, 패키지 목록 | 3언어 × 2폭 × 2테마 × 2모션, 72건. 가로 넘침과 페이지 오류 0건 | Playwright 1.64.1, Chromium 158.0.8127.108 | 없음 | 해당 없음 | 미확인 | 수동 | 외부 읽기 | [#607](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7503983126) |
 | `SR-DESIGN-607-LIVE-SAMPLE-01` | 운영 익명 화면: 공개 샘플의 목록, 상세, 버전 | 3언어 × 2폭 × 2테마 × 2모션, 72건. 가로 넘침과 페이지 오류 0건 | 미확인 | 없음 | 해당 없음 | 미확인 | 수동 | 외부 읽기 | [#607](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7513864189) |
@@ -361,9 +415,27 @@ ID에 `-CI-`가 있는 행은 저장소 시험에 이 원장이 붙인 이름이
 
 디자인 대조 `SR-DESIGN-607-MATRIX-01`은 시안 화면 74개를 12조합으로 연 기록이며 제품과 비교한 기록이 아니다. [디자인 산출물](design-and-closeout-evidence.md)의 '공개 사이트와 사용자 콘솔' 행에 있다. 제품과의 비교는 `SR-DESIGN-607-FINALZIP-01`에 있다.
 
+### 지워진 시험 단언의 대조
+
+2026-12-25에 `e3f2e1d..231dbaf`에서 지워진 시험 단언 655줄(70개 파일)을 옮긴 곳이나 바꾼 커밋과 한 줄씩 대조했다. 코드와 커밋 기록을 읽은 결과이며 옛 시험을 다시 실행하지는 않았다.
+
+| 구분 | 줄 |
+| --- | ---: |
+| 문법만 바뀌고 입력과 기대값이 같음 | 574 |
+| 더 엄격해짐 | 6 |
+| 커밋에 의도가 남은 계약 변경 | 67 |
+| 화면에서 없앤 기능 | 2 |
+| 약해짐 | 6 |
+
+약해진 6줄 가운데 1줄은 macOS에서 시험 묶음의 위치를 찾는 준비 코드라 보완하지 않았다. 나머지 5줄은 당시 작업 브랜치에서 되살렸다. 해당 브랜치 전체를 통합하지 않고 서버(`dd16ce6`), 웹(`068500f`), CI 시험으로 나눠 적용했다. 결제 재시도 뒤의 결제, 확인 건, 구독 상태(`TossBillingDBTests`), 이름 없는 토큰의 감사 표시(`FluentTokenStoreTests`), 취약점 예외 파일의 허용 키(`test_ci_vulnerability_scan.py`), 미러 화면의 제목 두 개다. 계약 변경으로 분류한 줄 가운데 릴리스 화면의 설명 문구도 확인 범위가 줄어 함께 단언을 넣었다. 2026-12-25 기록상 DB 시험 2건은 일회용 PostgreSQL 16에서, 웹 단위 시험 1,365건은 로컬에서 통과했고 DB 시험의 skip은 0이다. 이 수는 2026-12-27의 재실행 수에 넣지 않는다. 복구 드릴 표의 `44bd5bb`는 당시 사용한 소스 버전이다. 현재 통합 후보의 CI 결과는 별도로 확인한다.
+
+지워진 줄에 들어 있지 않은 상한 변경이 하나 있다. `dd87898`이 CI PostgreSQL의 tmpfs 허용 크기를 512m에서 2g로 올렸고, 이 값은 시험의 기대값이 아니라 CI 자원 상한이다.
+
 ### 최종 시안과 제품의 대조
 
-2026-12-25에 최종 시안 ZIP(SHA-256 `9579436e…`)과 `b77516f`의 로컬 production 빌드를 같은 브라우저(Playwright 1.66.0, Chromium 160.0.8195.19)로 열어 대조했다. 조합은 3언어 × 390×844·1280×900 × 2테마 × 2모션이다. 제품의 응답은 모의 API가 만들었고 운영 서버는 쓰지 않았다. 시안 원본과 캡처는 커밋하지 않는다. 최종 ZIP 파일은 보존본에 없지만, ZIP을 푼 시안 파일 28개(`design/`), 캡처 PNG 4,754장(`shots/`), 로그와 해시 목록은 Git이 무시하는 로컬 보존본 `.agent/reconcile-20261217/evidence-20261225/w12/matrix/`에 있다. 아래 수는 작업자 보고와 보존한 로그에서 옮겼다.
+기존 집계는 아래에 두고 [2026-12-27 시안 재대조](design-and-closeout-evidence.md#2026-12-27-시안-재대조)에서 누락 상태와 새 실행을 구분한다.
+
+2026-12-25에 최종 시안 ZIP(SHA-256 `9579436e…`)과 `b77516f`의 로컬 production 빌드를 같은 브라우저(Playwright 1.66.0, Chromium 160.0.8195.19)로 열어 대조했다. 조합은 3언어 × 390×844·1280×900 × 2테마 × 2모션이다. 제품의 응답은 모의 API가 만들었고 운영 서버는 쓰지 않았다. 시안 원본과 캡처는 커밋하지 않는다. 제품과 시안을 대조한 당시 기록에는 시안 파일 28개, 캡처 PNG 4,754장, 로그와 해시 목록이 있다. 원본 ZIP은 2026-12-27에 별도로 대조했다. 아래 수는 작업자 보고와 보존한 로그에서 옮겼다.
 
 | 구분 | 쌍 | 직접 연 쌍 | 측정만 한 쌍 |
 |---|---:|---:|---:|
@@ -373,10 +445,10 @@ ID에 `-CI-`가 있는 행은 저장소 시험에 이 원장이 붙인 이름이
 | 공개·콘솔 합계 | 2,100 | 175 | 1,925 |
 | 운영자(별도) | 192 | 16 | 176 |
 
-- 쌍 2,100개 가운데 시안과 제품이 모두 캡처된 것은 2,076쌍이다(첫 실행에서 실패한 3쌍은 다시 캡처해 포함했다). 나머지 24쌍은 없는 주소 화면(`error`)이며, 제품이 언어와 테마가 없는 기본 404를 내서 제품 쪽 캡처가 실패로 남았다. 수정을 커밋한 뒤에는 다시 캡처하지 않았다.
+- 쌍 2,100개 가운데 시안과 제품이 모두 캡처된 것은 2,076쌍이다(첫 실행에서 실패한 3쌍은 다시 캡처해 포함했다). 나머지 24쌍은 없는 주소 화면(`error`)이며, 제품이 언어와 테마가 없는 기본 404를 내서 제품 쪽 캡처가 실패로 남았다. 당시 실행의 누락 24건은 2026-12-27에 따로 캡처했다.
 - 같은 상태 1,956쌍에는 시안과 제품의 주소가 1대1이 아닌 대체 짝 72쌍(`docs`, `error`, `releaseManage`)이 들어 있다.
 - 직접 연 것은 축소 시트다. 390 폭은 위쪽 약 1,500px, 1280 폭은 위쪽 900px까지 보았다. 1280 폭 화면의 아래쪽과 긴 화면 9종의 390 폭 아래쪽은 열지 않았다.
-- 측정만 한 1,925쌍과 운영자 176쌍은 눈으로 보지 않았다. 캡처된 제품 기록에서 가로 넘침, 화면 밖 요소, 블록 글자 잘림, 대비 3 미만, 깨진 이미지, 언어와 테마 불일치는 0건이다. 인라인 글자의 잘림과 대비는 측정기가 검사하지 못한다. 시안 쪽 기록 1,116건은 측정 스크립트 오류(`check-error`)로 시안 쪽 측정값이 없다.
+- 측정만 한 1,925쌍과 운영자 176쌍은 눈으로 보지 않았다. 캡처된 제품 기록에서 가로 넘침, 화면 밖 요소, 블록 글자 잘림, 대비 3 미만, 깨진 이미지, 언어와 테마 불일치는 0건이다. 인라인 글자의 잘림과 대비는 측정기가 검사하지 못한다. 시안 1,116건은 당시 측정기에 오류(`check-error`)가 있어 2026-12-27에 다시 측정했다.
 - 운영자 화면 8종은 로컬 `admin.localhost`와 가상 인증기로 열었다. 저장소 시험 `mock operator screens`에 캡처 코드를 넣은 복사본으로 감소 모션 12건과 일반 모션 12건이 통과했고, 일반 모션 실행은 감소 모션 전용 확인 1개를 건너뛰었다.
 
 비교하지 못했거나 일부만 비교한 화면과 그 이유는 다음과 같다.
@@ -388,14 +460,14 @@ ID에 `-CI-`가 있는 행은 저장소 시험에 이 원장이 붙인 이름이
 - 시안에 없어 비교하지 않았다: 제품 문서 6개(`/docs/api`, `/docs/basics`, `/docs/ci`, `/docs/migration`, `/docs/troubleshooting`, `/docs/xcode`), 개인정보처리방침과 환불정책, 전역 오류 화면 `web/app/[locale]/error.tsx`.
 - 실제 API, 배포된 사이트, 실제 운영자 호스트, Safari와 Firefox는 확인하지 않았다.
 
-대조에서 찾은 제품 결함 2건의 수정과 시험은 `fa53dcf`에 있다. 2026-12-25에 로컬에서 웹 단위 시험 1,359건과 E2E 898건이 통과했다(macOS ARM64, 모의 API). 일치하는 경로가 없는 주소는 `web/app/[locale]/(public)/[...rest]/page.tsx`가 언어별 404로 보내고, `web/e2e/smoke.spec.ts`에 시험 3건(`일치하는 경로가 없는 주소도 언어별 404를 보여 준다({언어})`)이 있다. 패키지 권한 목록을 불러오지 못하면 `PackageGrantManager`가 불러오기 실패 문구를 보여 주고 `web/components/PackageGrantManager.test.tsx`의 단위 시험이 이를 판정한다. 같은 커밋이 Enterprise 기능 목록의 SCIM과 바이너리 아티팩트 프록시에 "계획" 표시를 붙였다. `fa53dcf`에는 CI 실행이 없고, 이 시험들을 실행한 로그는 보존본에서 찾지 못했다.
+대조에서 찾은 제품 결함 2건의 수정과 시험은 `fa53dcf`에 있다. 2026-12-25에 로컬에서 웹 단위 시험 1,359건과 E2E 898건이 통과했다(macOS ARM64, 모의 API). 일치하는 경로가 없는 주소는 `web/app/[locale]/(public)/[...rest]/page.tsx`가 언어별 404로 보내고, `web/e2e/smoke.spec.ts`에 시험 3건(`일치하는 경로가 없는 주소도 언어별 404를 보여 준다({언어})`)이 있다. 패키지 권한 목록을 불러오지 못하면 `PackageGrantManager`가 불러오기 실패 문구를 보여 주고 `web/components/PackageGrantManager.test.tsx`의 단위 시험이 이를 판정한다. 같은 커밋이 Enterprise 기능 목록의 SCIM과 바이너리 아티팩트 프록시에 "계획" 표시를 붙였다. `fa53dcf`를 포함한 [`231dbaf` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263/job/159981457724)도 단위 1,359건과 E2E 898건을 통과했다.
 
-해결하지 않은 관측은 다음과 같다. 시안의 예시 수치와 기능 차이는 결함으로 세지 않았다. 네 건 모두 글자 겹침이나 잘림은 아니며 고칠지는 정하지 않았다.
+2026-12-25에 기록한 네 건 중 제목 두 건은 [`068500f`](https://github.com/object-so/swiftregistry-io/commit/068500fc74379f9a11a6ffb04d058493fec44b5e)에서 고쳤다. 아래 두 시각 관측에는 글자 겹침이나 잘림이 없었다. 시안의 예시 수치와 기능 차이는 결함으로 세지 않았다.
 
 - 시각 결함 후보: 운영자 정책 화면의 "운영자 역할 변경" 제목이 구분선 위에 걸쳐 보인다(`web/components/OperatorInvitations.tsx`의 `<legend>`, 390과 1280 폭).
 - 시각 결함 후보: 운영자 콘솔의 390 폭 헤더에서 로고가 위쪽 경계에 붙고 "운영자 콘솔" 표시가 다음 줄로 내려간다(`web/app/[locale]/(operator)/layout.tsx`).
-- 확인 필요: 결제 실패 화면 `/ko/billing/checkout/fail`에 h1이 없다.
-- 확인 필요: 초대 수락 화면 `/ko/invite#token=fixture-invitation`의 h1이 초대하는 쪽 문구("멤버 초대")다. 모의 API가 바로 수락 완료로 넘어간 상태에서 본 것이므로 실제 흐름에서 다시 확인해야 한다.
+- 결제 실패 화면 `/ko/billing/checkout/fail`에 h1이 없었다. 결제 화면과 같은 제목을 넣었고 `billing.spec.ts`가 3언어, 2테마, 두 크기에서 제목을 확인한다.
+- 초대 수락 화면 `/ko/invite#token=fixture-invitation`의 h1이 초대하는 쪽 문구("멤버 초대")였다. 소스에서 모든 상태가 이 제목을 쓰는 것을 확인했고, 받는 쪽 제목("조직 초대")으로 바꿨다. `account-team.spec.ts`가 영어 제목을 확인한다.
 
 ## #606 기능별 근거
 
@@ -411,7 +483,7 @@ ID에 `-CI-`가 있는 행은 저장소 시험에 이 원장이 붙인 이름이
 | Enterprise | `infra/enterprise/`, `infra/helm/swift-registry` | 배포별 설정 파일 | [독립 Compose 설치](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7482474604), `SR-OPS-606-ENTERPRISE-CI-01` | [`d23ce86` lint job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675240)에서 설정 검사만 통과 | 고객 환경 결과는 미확인이다. |
 | SCIM | 서버와 웹에 구현이 없다. | 해당 없음 | 해당 없음 | 해당 없음 | 해당 없음 |
 
-예약 작업, 한도, 미러 시험의 이름별 결과는 `d23ce86`의 서버 job에서 옮겼다. 이 세 행에 이름을 적은 시험은 skip 없이 모두 통과했다. 검색 성능 시험은 같은 job에서 skip됐다. `d23ce86` 뒤에서는 `c452590`의 서버 job 전체 결과를 [작업 트리 실행](#bb11091-작업-트리-실행) 절에 적었다. 검색에서 정확한 이름을 먼저 보여 주는 `8f984d1`은 CI 결과가 없고 배포하지 않았다.
+예약 작업, 한도, 미러 시험의 이름별 결과는 `d23ce86`의 서버 job에서 옮겼다. 이 세 행에 이름을 적은 시험은 skip 없이 모두 통과했다. 검색 성능 시험은 같은 job에서 skip됐다. `d23ce86` 뒤에서는 `c452590`의 서버 job 전체 결과를 [작업 트리 실행](#bb11091-작업-트리-실행) 절에 적었다. 검색에서 정확한 이름을 먼저 보여 주는 `8f984d1`은 [`231dbaf` 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263/job/159981457753)에 포함됐다. 운영 반영과 검색 성능은 이 결과로 판정할 수 없다.
 
 ## 화면 경로별 적용과 확인 범위
 
@@ -433,18 +505,18 @@ ID에 `-CI-`가 있는 행은 저장소 시험에 이 원장이 붙인 이름이
 | PS | 12조합. 상태 화면과 인시던트 상세(R57, R56), 체크섬·매니페스트·ZIP이 있는 공개 릴리스(R50), 설정·동기화·연결 결과가 있는 JFrog(R08), 프로필 2개와 실패 보고가 있는 미러(R10). 48건 통과 | 자동 | 모의 API | `web/e2e/populated-screens.spec.ts`(`d4b3647`). [c452590 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400) 통과 |
 | SD | 12조합. 서명된 릴리스와 서명 없는 릴리스 상세. 게시 인증, 정책 판정, 증명, SBOM 링크. 12건 통과 | 자동 | 모의 API | `web/e2e/console-details.spec.ts`(`d4b3647`). [c452590 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400) 통과 |
 | DM | 같은 세션의 강등 전후. 고객 화면은 owner에서 admin과 member로, 운영자 콘솔은 최고운영자에서 support로 바꾼다. 영어 화면만 연다. 3건 통과 | 자동 | 모의 API | `SR-HOST-587-WT-01` |
-| RS | 12조합(3언어 × 2테마 × 390×844·1280×900). 구성원·초대·팀(R26), 토큰 발급·폐기 확인과 서비스 계정(R27), 강제 적용된 SSO 설정(R25), 조직 설정과 삭제 확인(R24), 감사 기록 50행과 다음 쪽(R02), 패키지 만들기와 결과(R61), 대시보드와 조직 0개·3개 상태(R15), 패키지 목록(R14), 공개 첫 화면(R53). R15는 100자 패키지 이름도 연다. 108건 통과 | 자동 | 모의 API | `web/e2e/risk-screens.spec.ts`(`2950740`). 로컬 통과, CI 미확인 |
-| BK | 12조합. 결제사 키가 있는 R04. 구독과 청구서의 카드 등록 화면, 동의 전후, SDK를 불러오지 못한 안내, SDK에 넘긴 값. 모의 키는 시험이 브라우저 번들에 넣고 SDK는 대역으로 바꾼다. 12건 통과 | 자동 | 모의 API | `web/e2e/billing.spec.ts`의 `{언어} card registration with a provider key {테마} {크기}`(`2950740`). 로컬 통과, CI 미확인 |
+| RS | 12조합(3언어 × 2테마 × 390×844·1280×900). 구성원·초대·팀(R26), 토큰 발급·폐기 확인과 서비스 계정(R27), 강제 적용된 SSO 설정(R25), 조직 설정과 삭제 확인(R24), 감사 기록 50행과 다음 쪽(R02), 패키지 만들기와 결과(R61), 대시보드와 조직 0개·3개 상태(R15), 패키지 목록(R14), 공개 첫 화면(R53). R15는 100자 패키지 이름도 연다. 108건 통과 | 자동 | 모의 API | `web/e2e/risk-screens.spec.ts`(`2950740`). [후속 CI와 로컬 재실행](#2026-12-27-실행-근거-대조) |
+| BK | 12조합. 결제사 키가 있는 R04. 구독과 청구서의 카드 등록 화면, 동의 전후, SDK를 불러오지 못한 안내, SDK에 넘긴 값. 모의 키는 시험이 브라우저 번들에 넣고 SDK는 대역으로 바꾼다. 12건 통과 | 자동 | 모의 API | `web/e2e/billing.spec.ts`의 `{언어} card registration with a provider key {테마} {크기}`(`2950740`). [후속 CI와 로컬 재실행](#2026-12-27-실행-근거-대조) |
 
 ### 화면 시험의 실행 조건
 
 BL, LI, RV, AM의 새 시험과 이 시험들이 함께 쓰는 `web/e2e/screen.ts`는 2026-12-25에 `70b56d7` 위에서 커밋하기 전에 실행했고 `b5489cb`로 커밋했다. 청구서 확인의 12조합은 `81d0ea7`에 있다. macOS ARM64, Node 24.14.1, Playwright 1.65.1, 작업자 1개로 `billing`, `recovery`, `social-login`, `account-methods`, `operator` 다섯 파일의 132건이 마지막 실행에서 모두 통과했다. 바로 앞의 전체 실행에서는 131건이 통과하고 기존 시험 `ko account proof failures dark 390` 1건이 상태 새로고침 뒤의 안내 문구가 5초 안에 나타나지 않아 실패했다. 같은 시험 12건을 8번씩 되풀이한 96건은 모두 통과했고 원인은 미확인이다. 저장소가 고정한 Playwright는 1.66.0이고 CI의 Node는 24.22.3이다. 이 시험은 [c452590 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)의 E2E 775건에 포함되어 모두 통과했다.
 
-새 시험은 조합마다 언어와 테마, 가로 넘침, 잘린 조작 요소, 빈 문구, 표 열 간격과 나란한 버튼 간격(8px 이상)을 자동으로 확인한다. 기존 복구 시험에도 같은 확인을 넣었다. 기존 거부 상태 시험(`account proof failures`)은 이 가운데 테마와 가로 넘침만 확인한다. 응답은 `web/e2e/mock-api-server.mjs`와 시험 안의 `page.route`가 만든다. 실제 공급자 로그인, 메일, 결제의 근거가 아니다. 가입을 닫은 `/signup` 화면에는 저장소 시험이 없다.
+새 시험은 조합마다 언어와 테마, 가로 넘침, 잘린 조작 요소, 빈 문구, 표 열 간격과 나란한 버튼 간격(8px 이상)을 자동으로 확인한다. 기존 복구 시험에도 같은 확인을 넣었다. 기존 거부 상태 시험(`account proof failures`)은 이 가운데 테마와 가로 넘침만 확인한다. 응답은 `web/e2e/mock-api-server.mjs`와 시험 안의 `page.route`가 만든다. 실제 공급자 로그인, 메일, 결제의 근거가 아니다. 가입을 닫은 `/signup` 화면은 단위 시험(`web/app/[locale]/(auth)/signup/page.test.tsx`)이 3언어로 안내 문구와 양식 부재를 확인한다. 테마와 크기별 자동 시험은 없다.
 
 PS, SD, DM은 [작업 트리 실행](#bb11091-작업-트리-실행)의 조건으로 실행했고 [c452590 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서도 통과했다. PS와 SD도 위와 같은 항목을 자동으로 확인한다. 인시던트 화면은 시험이 번들의 상태 API 주소를 https 예시 주소로 바꿔 모의 응답에 연결하므로 운영 빌드가 상태를 조회하는 경로의 근거가 아니다. 상태 화면은 영어 390 폭에서 인시던트 제목과 시각이 좁은 열 안에서 여러 줄로 꺾인다. 자동 판정은 통과하며 고칠지는 정하지 않았다.
 
-RS와 BK는 2026-12-25에 `c452590` 위에서 커밋하기 전에 실행했다. macOS ARM64, Node 24.22.3, Playwright 1.65.1, 작업자 4개로 전체 895건이 통과했고, 캡처 위치만 고친 뒤 두 파일의 156건이 다시 통과했다. 이때는 R15에서 짧은 패키지 이름만 열었고, 80자 이상의 이름에서 화면이 가로로 넘치는 결함을 따로 찾았다. `cfceb3f`가 이 결함을 고쳤고 `2950740`의 시험이 100자 이름을 연다. 같은 도구와 플래그로 `15fb52b`에서 두 파일의 156건을 다시 실행해 모두 통과했으며 실패와 skip은 0건이다. 이 커밋들의 CI 결과는 미확인이다. 보존본 `w10/screens/all.log`에는 895건 통과가, `w10/screens/final.log`에는 156건 통과가 기록돼 있다. 156건 로그가 두 번의 156건 실행 가운데 어느 것인지는 로그만으로 구분하지 못했다.
+RS와 BK는 2026-12-25에 `c452590` 위에서 커밋하기 전에 실행했다. macOS ARM64, Node 24.22.3, Playwright 1.65.1, 작업자 4개로 전체 895건이 통과했고, 캡처 위치만 고친 뒤 두 파일의 156건이 다시 통과했다. 이때는 R15에서 짧은 패키지 이름만 열었고, 80자 이상의 이름에서 화면이 가로로 넘치는 결함을 따로 찾았다. `cfceb3f`가 이 결함을 고쳤고 `2950740`의 시험이 100자 이름을 연다. 같은 도구와 플래그로 `15fb52b`에서 두 파일의 156건을 다시 실행해 모두 통과했으며 실패와 skip은 0건이다. `2950740`이 포함된 두 CI와 다음 로컬 재실행은 [후속 근거](#2026-12-27-실행-근거-대조)에서 확인한다. 보존본 `w10/screens/all.log`에는 895건 통과가, `w10/screens/final.log`에는 156건 통과가 기록돼 있다. 156건 로그가 두 번의 156건 실행 가운데 어느 것인지는 로그만으로 구분하지 못했다.
 
 BK는 키가 없는 빌드의 브라우저 번들에 시험이 모의 키를 넣고, 화면 안의 링크로만 이동한다. 키를 넣어 빌드한 화면, 키가 있는 서버 렌더링, 실제 결제사 등록의 근거가 아니다. 패키지 목록은 390 폭에서 열이 붙지 않지만 영어 화면에서 짧은 이름 `acme.kit`도 두 줄로 꺾인다. 자동 판정은 통과하며 고칠지는 정하지 않았다.
 

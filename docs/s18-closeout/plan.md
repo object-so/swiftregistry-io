@@ -1,11 +1,48 @@
-# s18 잔여 작업과 v0.19.6·v0.19.7 배포 계획
+# s18 배포 이력과 남은 수용 조건
 
-[s17](../s17-closeout/plan.md)에서 남긴 운영자 결함 4건, 시험 공백, 웹 관찰 11건을 처리하고 v0.19.6을 배포한다.
-운영 MinIO 이미지 교체는 v0.19.7로 나누어 배포한다. 외부 조치가 필요한 항목은 재개 조건과 함께 열린 상태로 둔다.
+[s17](../s17-closeout/plan.md)에서 남긴 운영자 결함 4건, 시험 공백, 웹 관찰 11건을 검토하고 v0.19.6을 배포했다.
+v0.19.7 배포는 중단됐고 v0.19.8 배포를 마쳤다. 별도로 계획한 운영 MinIO 이미지 교체는 보류 상태다.
 상위 추적은 [로드맵 #1](https://github.com/object-so/swiftregistry-io/issues/1)이다.
 
 이 문서는 2026-12-23에 작성했다. 근거는 커밋, CI 실행 번호, 로컬 작업 원장이다. 작업 원장은 저장소에 올리지 않으므로 링크 없이 인용한다.
-s18 작업의 이슈 코멘트는 아직 남기지 않았다(7단계). `git fetch`를 하지 않았으므로 원격 상태는 로컬 참조 기준이다.
+아래의 최초 계획과 과거 브랜치 목록은 각각 기록한 날짜를 기준으로 읽는다.
+
+## 2026-12-27 현재 범위
+
+처음 대조한 이슈 21건 중 #646은 app 유지와 전환 연기를 결정하고 종료했다.
+다시 조회한 열린 이슈는 20건, 열린 PR은 0건이다. 열린 이슈의 확인란 304개 중 157개에 표시가 있었다.
+마일스톤 15의 열린 이슈 2건은 목록과 일치했다. 마일스톤 16은 REST 집계 1건과 달리
+해당 마일스톤의 열린 목록은 비었고, GraphQL에서도 열린 이슈와 PR이 각각 0건이었다.
+아래 표는 이번에 확인한 근거와 남은 조건을 나눠 기록한다. 확인란 수는 수용 판정을 대신하지 않는다.
+[12월 24일의 18건](#열린-이슈-18건) 이후 결정 이슈 세 건이 추가됐다.
+
+- v0.19.6은 배포했다. v0.19.7은 태그와 릴리스를 만들었지만 배포를 마치지 못했다. v0.19.6 웹을 복구하고 v0.19.8을 배포한 결과는 [6단계](#실행-순서)에 있다. 이 기록은 후속 변경을 포함하지 않는다.
+- [기존 두 develop CI와 새 로컬 시험](../p4-validation/acceptance-ledger.md#2026-12-27-실행-근거-대조)의 범위가 다르다. 새 서버 변경은 실제 PostgreSQL에서 다시 확인해야 한다. 이번에는 승급, 태그, 운영 변경과 배포를 하지 않았다.
+- [현행 호스트 유지 결정](../p2-host-org/infra-transition.md#현행-호스트-유지-결정)을 적용한다. 12월 23일의 배포 권한과 당시 계획은 이후 승급·배포에 적용하지 않는다. 아래의 외부 조건은 해당 작업을 다시 승인할 때 확인할 항목이다.
+
+| 이슈 | 확인한 범위 | 남은 조건과 재검토 시점 |
+| --- | --- | --- |
+| [#1](https://github.com/object-so/swiftregistry-io/issues/1) | s18 배포 기록, P2·P3·P4 근거와 열린 이슈 대조 | 하위 수용, 미릴리스 변경, 보안 경고와 최종 자원 정리. 마일스톤 16의 집계와 열린 목록 차이도 확인해야 한다. |
+| [#118](https://github.com/object-so/swiftregistry-io/issues/118) | Enterprise 설치 기록과 [미러 자동 수집 제외](https://github.com/object-so/swiftregistry-io/issues/118#issuecomment-8018747566) | 승인된 게이트웨이의 CONNECT·TLS·거부와 #124 확인 |
+| [#124](https://github.com/object-so/swiftregistry-io/issues/124) | 복구 드릴의 정상·손상·중단 결과 | 운영 원본 MinIO 정책·ACL, 키 복구, 승인한 복구 목표와 실제 데이터 손실·복귀 시간 |
+| [#580](https://github.com/object-so/swiftregistry-io/issues/580) | 호스트·조직 권한 조합과 결제 회귀 | #585 결제사 시험과 #587 전환·복귀 조건 |
+| [#585](https://github.com/object-so/swiftregistry-io/issues/585) | 결제 실패 제목, 조직별 결제·재시도 단언과 환불 안내 | 실제 시험 상점의 결제 대사, 계량 지연·중복 및 반영 시각 |
+| [#587](https://github.com/object-so/swiftregistry-io/issues/587) | app 유지. 지연 웹훅과 역할 회수, 가입·초대 화면 회귀 | 재개 전 일부 DNS 반영, 구·신 버전 공존, 로그인·결제 복귀와 중단 경보를 실제 경로에서 확인 |
+| [#588](https://github.com/object-so/swiftregistry-io/issues/588) | 로그인·계정·운영자별 영향과 거부 조건 분리 | #589·#590의 공급자 검증과 #593~#595의 운영 기준 |
+| [#589](https://github.com/object-so/swiftregistry-io/issues/589) | 공급자 미설정, 취소와 가입 제한 동작 | GitHub·Google 시험 앱의 등록된 콜백과 동의, 실제 로그인 |
+| [#590](https://github.com/object-so/swiftregistry-io/issues/590) | 재인증·마지막 자격 보호와 모의 연결 경로 | 실제 공급자의 연결·해제·동의 철회와 실패 복구 |
+| [#593](https://github.com/object-so/swiftregistry-io/issues/593) | 6개 역할과 12개 동작의 현재 권한, 기존 CI의 회수 경합 | 권한 예외, 정기 검토 주기, 퇴사·회수 실패 경보와 인계 |
+| [#594](https://github.com/object-so/swiftregistry-io/issues/594) | 관리자 시안 10개 메뉴와 실제 5개 섹션 구분, 감사 내보내기 작업 ID | 전용 호스트, 미연결 메뉴의 권한과 API, 감사 보존·폐기 기준 |
+| [#595](https://github.com/object-so/swiftregistry-io/issues/595) | [취소 종결 시 재인가와 로그인 거부 시험](../p3-auth/impact-and-rollback.md#미적용-취소의-종결과-대사) | 새 DB 경합 시험 실행, 결제사 대사, 격리·복구 효과와 경보 수신 |
+| [#596](https://github.com/object-so/swiftregistry-io/issues/596) | 시험 단언, 두 CI의 실행 식별자와 회수 단계 대조 | #602·#605~#607의 운영 수용 및 미실행 항목 |
+| [#602](https://github.com/object-so/swiftregistry-io/issues/602) | 스캔 예외의 키, 대상 패키지와 기존 만료일 검사 | 예외 만료 전 재검토. 운영 스캐너, 경보 수신·응답과 MinIO 교체 확인 |
+| [#605](https://github.com/object-so/swiftregistry-io/issues/605) | 배포 태그와 스킬 6개 대조, 설치·실패·취소 후 회수 기록 | GHCR 이미지로 CLI 실행과 실제 JFrog 연결 |
+| [#606](https://github.com/object-so/swiftregistry-io/issues/606) | [자동 미러 수집 제외](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-8018746944), 복원·캐시 모의 결과 | 실제 조직의 수동 미러 진단, 계량·한도·경보, 성능 목표와 복구 실측 |
+| [#607](https://github.com/object-so/swiftregistry-io/issues/607) | [원본 ZIP과 시안 재대조](../p4-validation/design-and-closeout-evidence.md#2026-12-27-시안-재대조), 404 누락 24건 재캡처 | 미대응 상태, 보호 화면과 실제 운영자 호스트, 과거 시안 실행의 자원 회수 근거 |
+| [#627](https://github.com/object-so/swiftregistry-io/issues/627) | 보관소를 신설하지 않고 운영 전환 보류 | 전환 재개 전 보호된 저장소와 역할·키·보존 승인, 이전 버전 복원과 체크포인트 일치 확인 |
+| [#646](https://github.com/object-so/swiftregistry-io/issues/646) | 대안 (나) 채택으로 결정 이슈 종료. app을 유지하고 console·admin 전환 연기 | 전환을 다시 제안하면 순서와 패스키 복구, 결제 콜백, 되돌림을 재검토 |
+| [#647](https://github.com/object-so/swiftregistry-io/issues/647) | app 종료일 없음. 종료 기한 설정을 바꾸지 않음 | 전환 일정을 정할 때 초대·세션과 미완료 복구, 기존 패스키 의존 계정을 확인 |
+| [#648](https://github.com/object-so/swiftregistry-io/issues/648) | 현행 연락 체계 유지. 새 담당자와 수신처를 지정하지 않음 | 전환 일정이나 연락 경로가 바뀌면 중단 권한자·대리자와 시험 경보 수신·응답을 확인 |
 
 ## 2026-12-23 사용자 결정
 
@@ -36,7 +73,7 @@ C2와 C3은 [운영자 역할·동작 표](../p3-auth/operator-role-action-menu-
 - [ ] 6 v0.19.7과 MinIO 교체. 2026-12-24 사용자 결정으로 v0.19.7에 인증 후속 수정을 넣었다([6e1a6b4](https://github.com/object-so/swiftregistry-io/commit/6e1a6b4), [4ce5c45](https://github.com/object-so/swiftregistry-io/commit/4ce5c45)). 사용자와 연결된 토큰의 토큰 목록·폐기와 미러 쓰기에서 현재 소유자인지 다시 확인하고, 재인증 뒤 거부된 운영자 작업에서도 패스키 사용 횟수를 보존하며, SSO issuer 상한을 서버·계약·화면 모두 2048바이트로 맞춘다. 상한을 4096으로 올리는 안은 고유 색인의 한도(2704바이트) 때문에 첫 로그인이 실패해 취소했다. 운영의 SSO 설정과 사용자 연결 토큰은 모두 0건이다(12-24 읽기 전용 집계). 사용자 연결 토큰의 미러 목록·진단 조회는 바꾸지 않았다. Linux 전체 XCTest 1321건 실패 0(skip 21), Swift Testing 591건, 웹 단위 1349건이 통과했다.
   MinIO는 게시 workflow를 main에서 실행했다([실행 51310172227](https://github.com/object-so/swiftregistry-io/actions/runs/51310172227), 성공). 새 이미지의 digest는 `sha256:6b98d1cca0a807211ce5a77ce56cdb005894127c57076b568c04fe0ff8bfe3ac`이고 HIGH·CRITICAL 취약점은 0건이다. 이미지 비교, 운영 호스트에 미리 받기, pin 변경은 GHCR 읽기 권한(`read:packages`)이 있어야 하며 사용자 조치를 기다린다. 권한이 생기기 전에 v0.19.7이 나가면 MinIO는 다음 버전에서 바꾼다.
   2026-12-24~25 결과: v0.19.7은 태그와 GitHub Release를 만들었지만 운영 배포가 중간에 끊겨 완료하지 않았다. 사용자 결정에 따라 v0.19.6 웹을 복구한 뒤 v0.19.8([d23ce86](https://github.com/object-so/swiftregistry-io/commit/d23ce869d52f16785dd71b4734a628b3702833cf))을 한 번에 배포했다. 2026-12-25 00:24 UTC에 끝났고 스모크 26건이 통과했다. MinIO 교체는 GHCR 읽기 권한이 없어 하지 않았다.
-- [ ] 7 기록 정합과 종료. 미러 자동 수집 미채택을 #606·#118에 기록하고, #587 #593 #595 #602 #605 #607에 결과를 남긴다. 수용 근거가 모두 갖춰진 이슈만 닫는다. 마일스톤 16의 집계 차이와 `swift-nio-http2` 1.46.1 브랜치를 판정한다. main에 들어간 작업 브랜치는 SHA를 기록하고 지운다. 실행 자원(터미널, 컨테이너, 볼륨)이 0개인지 확인한다. 이 문서와 [실행 런북](../../AGENTS.md)·[Claude 지침](../../CLAUDE.md)의 계획 경로 갱신은 이 단계에 속한다.
+- [ ] 7 기록 정합과 종료. 미러 자동 수집 미채택을 #606·#118에 기록했다. 새 근거와 미실행 항목은 이슈별로 구분한다. 수용 근거가 모두 갖춰진 이슈만 닫는다. 마일스톤 16의 집계 차이와 현재 원격 브랜치 목록을 위에 기록했다. main에 들어간 작업 브랜치는 SHA를 기록하고 지운다. 실행 자원(터미널, 컨테이너, 볼륨)이 0개인지 확인한다. 이 문서와 [실행 런북](../../AGENTS.md)·[Claude 지침](../../CLAUDE.md)의 계획 경로 갱신은 이 단계에 속한다.
 
 ## v0.19.9 배포 계획(승인 전)
 
@@ -97,7 +134,7 @@ s17 표에서 두 줄이 바뀌었다. 미러 자동 수집 채택 결정은 '�
 
 ## 원격 브랜치 판정
 
-2026-12-24 기준이다. main과 develop은 v0.19.6의 `785a75a`에서 같았다.
+12월 27일 조회에서는 원격에 main과 develop만 있었다. 아래는 2026-12-24 기준이며 당시 main과 develop은 v0.19.6의 `785a75a`에서 같았다.
 
 - v0.19.6 승급으로 main에 들어간 브랜치 5개다. `fix/587-registry-management-prefixes` 7f880b4, `fix/595-operator-action-outcomes` 8631b8a, `test/587-595-authorization-gaps` 8db5c54, `fix/607-web-observations` e984ad7, `docs/s17-closeout-final` d8d9677이다. 7단계에서 SHA를 기록하고 지운다.
 - `feature/125-enterprise-image-access` 5139690은 develop에 들어가지 않았다. s17의 판정대로 [일회성 검증](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7481970890)으로 남긴다.
