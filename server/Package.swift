@@ -124,6 +124,7 @@ let package = Package(
                 "RegistryAPI",
                 "RegistryCore",
                 "RegistryTestSupport",
+                .product(name: "WebAuthn", package: "webauthn-swift"),
                 .product(name: "XCTVapor", package: "vapor"),
                 .product(name: "VaporTesting", package: "vapor"),
                 .product(name: "SotoS3", package: "soto"),

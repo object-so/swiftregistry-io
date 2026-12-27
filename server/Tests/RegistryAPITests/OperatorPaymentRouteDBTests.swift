@@ -3,6 +3,7 @@ import Fluent
 import Foundation
 @testable import RegistryAPI
 import RegistryCore
+import SQLKit
 import XCTVapor
 
 private actor ProviderCalls {
@@ -87,6 +88,60 @@ final class OperatorPaymentRouteDBTests: OperatorDBTestCase {
             let login = try await self.login(app, tokens: tokens, origin: origin, role: role)
             try await app.test(.POST, path, headers: login.headers, beforeRequest: { try $0.content.encode(body) },
                 afterResponse: { res async in XCTAssertEqual(res.status, .forbidden, role.rawValue) })
+        }
+    }
+
+    func testUnappliedClosureRechecksSessionAfterBillingLock() async throws {
+        try await withDB(includeReleases: true) { app in
+            let (tokens, origin) = try self.installOperatorRoutes(app)
+            let (actor, _, _, session, key, credentialID, plaintext) = try await self.signingOperator(app, tokens: tokens)
+            let fixture = PaymentFixture()
+            let attempt = try await fixture.seed(app)
+            let payment = try await BillingPaymentAttempt.find(attempt, on: app.db)
+            let org = try XCTUnwrap(payment).$organization.id
+            let operation = try await fixture.pending(app, attempt: attempt, actor: actor)
+            let pending = try await OperatorPaymentCancellation.find(operation, on: app.db)
+            let row = try XCTUnwrap(pending)
+            row.createdAt = Date().addingTimeInterval(-OperatorPaymentCancellationService.closureDelay - 1)
+            try await row.update(on: app.db)
+            app.tossClient = fixture.client()
+            defer { app.tossClient = nil }
+
+            let action = OperatorSensitiveAction.closePaymentCancellation(operationID: operation, reason: "Review")
+            let proof = try await self.actionChallenge(app, tokens: tokens, origin: origin, session: plaintext, actorID: actor, action: action)
+            let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: proof.0,
+                origin: XCTUnwrap(URL(string: origin.origin)), counter: 1)
+            let headers = self.operatorHeaders(tokens, origin: origin, binding: proof.1, session: plaintext, actorID: actor)
+            let body = ActionBody(action: action, locale: "ko", credential: assertion.credential)
+            let request = try await app.db.transaction { tx in
+                let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                try await sql.raw("SET LOCAL statement_timeout = '15000ms'").run()
+                try await BillingController.lock(org, on: tx)
+                let task = Task {
+                    try await app.test(.POST, "api/operator/auth/action", headers: headers,
+                        beforeRequest: { try $0.content.encode(body) }, afterResponse: { response async throws in
+                            XCTAssertEqual(response.status, .ok)
+                            let result = try response.content.decode(OperatorAuthController.ActionResult.self)
+                            XCTAssertEqual(result.operationID, operation)
+                            XCTAssertEqual(result.paymentCancellationStatus, "pending")
+                        })
+                    return ()
+                }
+                _ = try await waitForBlockedQuery(sql, matching: "%pg_advisory_xact_lock(hashtext(%")
+                session.revokedAt = Date()
+                try await session.update(on: tx)
+                return task
+            }
+            try await request.value
+            let saved = try await OperatorPaymentCancellation.find(operation, on: app.db)
+            XCTAssertNil(try XCTUnwrap(saved).completedAt)
+            let audit = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == operation).all()
+            XCTAssertEqual(audit.map(\.action), ["operator.payment.cancellation-closure-requested"])
+            XCTAssertEqual(audit.first?.outcome, "pending")
+            let lookups = await fixture.calls.lookups
+            let submissions = await fixture.calls.submissions
+            XCTAssertEqual(lookups, 1)
+            XCTAssertEqual(submissions, 0)
         }
     }
 
@@ -353,6 +408,33 @@ extension OperatorPersistenceDBTests {
             XCTAssertEqual(payment?.reconciliationPending, duringSubmission)
             let revoked = try await OperatorSession.find(saved.id, on: app.db)
             XCTAssertNotNil(revoked?.revokedAt)
+            saved.revokedAt = nil
+            try await saved.update(on: app.db)
+        }
+        let operation = try await fixture.pending(app, attempt: attempt, actor: actor)
+        let row = try await OperatorPaymentCancellation.find(operation, on: app.db)
+        row?.createdAt = Date().addingTimeInterval(-OperatorPaymentCancellationService.closureDelay)
+        try await row?.update(on: app.db)
+        for revoked in [true, false] {
+            var client = fixture.client()
+            client.onLookup = { if revoked { try await revoke() } }
+            app.tossClient = client
+            let action = OperatorSensitiveAction.closePaymentCancellation(operationID: operation, reason: "Review")
+            let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: action)
+            let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: proof.0,
+                origin: XCTUnwrap(URL(string: origin.origin)), counter: revoked ? 21 : 22)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: operatorHeaders(tokens, origin: origin, binding: proof.1, session: session, actorID: actor),
+                beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
+                afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let result = try res.content.decode(OperatorAuthController.ActionResult.self)
+                    XCTAssertEqual(result.paymentCancellationStatus, revoked ? "pending" : "rejected")
+                })
+            let closed = try await OperatorPaymentCancellation.find(operation, on: app.db)
+            XCTAssertEqual(closed?.completedAt == nil, revoked)
+            let audit = try await events(app, "operator.payment.cancellation-closed-unapplied")
+            XCTAssertEqual(audit.filter { $0.subjectID == operation }.count, revoked ? 0 : 1)
             saved.revokedAt = nil
             try await saved.update(on: app.db)
         }

@@ -123,13 +123,21 @@ extension OperatorPersistenceDBTests {
             beforeRequest: { try $0.content.encode(["operationID": id.uuidString]) },
             afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
         let deadline = now.addingTimeInterval(1800)
-        let early = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline.addingTimeInterval(-1))
+        let early = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline.addingTimeInterval(-1), expiresAt: .distantFuture) { _ in true }
         XCTAssertEqual(early, .pending)
         for lookup in [unavailable, LookupClient(lookup: .success(nil)), client(id, "PENDING")] {
-            let status = try await Service.close(id, actor: actor, database: app.db, client: lookup, now: deadline)
+            let status = try await Service.close(id, actor: actor, database: app.db, client: lookup, now: deadline, expiresAt: .distantFuture) { _ in true }
             XCTAssertEqual(status, .pending)
         }
-        let closed = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline)
+        let expired = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline,
+            expiresAt: .distantPast) { _ in
+            XCTFail("An expired proof reached authorization")
+            return true
+        }
+        XCTAssertEqual(expired, .pending)
+        let stillPending = try await OperatorPaymentCancellation.find(id, on: app.db)
+        XCTAssertNil(try XCTUnwrap(stillPending).completedAt)
+        let closed = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline, expiresAt: .distantFuture) { _ in true }
         XCTAssertEqual(closed, .rejected)
         let events = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == id).all()
         XCTAssertEqual(events.count, 5)
@@ -158,12 +166,16 @@ extension OperatorPersistenceDBTests {
         stale?.reconciliationPending = false
         try await stale?.update(on: app.db)
         let unapplied = try await pending()
-        let staleClosure = try await Service.close(unapplied, actor: actor, database: app.db, client: late, now: deadline)
+        let staleClosure = try await Service.close(unapplied, actor: actor, database: app.db, client: late, now: deadline, expiresAt: .distantFuture) { _ in true }
         XCTAssertEqual(staleClosure, .rejected)
         let rescheduled = try await BillingPaymentAttempt.find(attemptID, on: app.db)
         XCTAssertEqual(rescheduled?.reconciliationPending, true)
         let applied = try await pending()
-        let confirmed = try await Service.close(applied, actor: actor, database: app.db, client: client(applied, "DONE"), now: deadline)
+        let confirmed = try await Service.close(applied, actor: actor, database: app.db, client: client(applied, "DONE"),
+            now: deadline, expiresAt: .distantPast) { _ in
+            XCTFail("A confirmed payment must reconcile without closing it as unapplied")
+            return false
+        }
         XCTAssertEqual(confirmed, .providerConfirmed)
     }
 }

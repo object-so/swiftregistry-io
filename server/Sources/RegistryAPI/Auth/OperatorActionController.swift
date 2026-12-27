@@ -313,7 +313,7 @@ extension OperatorAuthController {
                 try await event.create(on: tx)
                 guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action),
                       current.expiresAt > Date(), current.idleExpiresAt > Date() else { throw Abort(.unauthorized) }
-                return .success((result, auditExport, context.expiresAt))
+                return .success((result, auditExport, min(context.expiresAt, current.expiresAt, current.idleExpiresAt)))
             }
             completed = try outcome.get()
         } catch {
@@ -332,11 +332,19 @@ extension OperatorAuthController {
         if case let .activateTrustedPublisher(id, _, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, registrationID: id)
         }
+        let sessionStore = OperatorSessionStore(database: req.db, relyingPartyID: origin.relyingPartyID)
+        let authorizePayment: @Sendable (any Database) async throws -> Bool = { tx in
+            guard completed.proofExpiresAt > Date(),
+                  let current = try await sessionStore.resolve(tokenHash: sessionHash, on: tx),
+                  current.id == actor.id, current.roles.contains(.superadmin) else { return false }
+            return completed.proofExpiresAt > Date()
+        }
         if case .closePaymentCancellation = body.action {
             var status = OperatorPaymentCancellationService.Status.pending
             if let client = req.application.tossClient {
                 do {
-                    status = try await OperatorPaymentCancellationService.close(completed.id, actor: actor.id, database: req.db, client: client)
+                    status = try await OperatorPaymentCancellationService.close(completed.id, actor: actor.id, database: req.db, client: client,
+                        expiresAt: completed.proofExpiresAt, authorize: authorizePayment)
                 } catch {
                     req.logger.warning("Operator payment cancellation closure requires reconciliation")
                 }
@@ -348,12 +356,8 @@ extension OperatorAuthController {
             var status = OperatorPaymentCancellationService.Status.pending
             if let client = req.application.tossClient {
                 do {
-                    let sessionStore = OperatorSessionStore(database: req.db, relyingPartyID: origin.relyingPartyID)
                     status = try await OperatorPaymentCancellationService.resolve(completed.id, database: req.db, client: client) {
-                        guard completed.proofExpiresAt > Date(),
-                              let current = try await sessionStore.resolve(tokenHash: sessionHash),
-                              current.id == actor.id, current.roles.contains(.superadmin) else { return false }
-                        return completed.proofExpiresAt > Date()
+                        try await req.db.transaction { tx in try await authorizePayment(tx) }
                     }
                 } catch {
                     req.logger.warning("Operator payment cancellation requires reconciliation")

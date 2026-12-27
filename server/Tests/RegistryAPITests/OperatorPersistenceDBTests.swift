@@ -589,7 +589,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
             let (pendingChallenge, pendingBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
                 session: current, actorID: options.accountID, action: export)
             let pendingAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
-                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 21)
+                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 23)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.POST, "api/operator/auth/action",
@@ -600,7 +600,10 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
             XCTAssertEqual(afterLogout, exports)
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
-            for scenario in ["origin", "uv", "counter"] {
+            let beforeDenials = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
+            XCTAssertEqual(beforeDenials?.signCount, 22)
+            for denial in OperatorLoginDenial.allCases {
+                let scenario = denial.rawValue
                 var deniedOptions: PasskeyController.AuthenticationOptions?, deniedBinding: String?
                 try await app.test(.POST, "api/operator/auth/passkey/options", headers: self.operatorHeaders(tokens, origin: origin),
                     beforeRequest: { try $0.content.encode([String: String]()) }, afterResponse: { response async throws in
@@ -609,16 +612,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
                         deniedBinding = self.cookie(response, name: "swr_operator_challenge")
                     })
                 let challenge = try XCTUnwrap(deniedOptions).challenge
-                let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
-                    "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 20 : 21
-                let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
-                let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
-                let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
-                let encodedID = PasskeyController.base64(id)
-                let invalid = PasskeyRealmFixture.Payload(credential: .init(id: encodedID, rawId: encodedID,
-                    response: .init(clientDataJSON: PasskeyController.base64(client),
-                                    authenticatorData: PasskeyController.base64(authenticator), signature: PasskeyController.base64(signature))))
+                let invalid = try denial.assertion(key: key, credentialID: id, challenge: challenge, origin: origin)
                 for _ in 0..<2 {
                     try await app.test(.POST, "api/operator/auth/passkey",
                         headers: self.operatorHeaders(tokens, origin: origin, binding: XCTUnwrap(deniedBinding)),
@@ -628,7 +622,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 20, scenario)
+                XCTAssertEqual(savedKey?.signCount, 22, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()

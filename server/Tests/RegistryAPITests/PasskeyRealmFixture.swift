@@ -43,11 +43,16 @@ enum PasskeyRealmFixture {
             "origin": origin.absoluteString, "crossOrigin": false])
     }
 
-    static func registration(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL) throws -> Payload {
+    static func cosePublicKey(_ key: P256.Signing.PrivateKey) -> Data {
         let publicKey = key.publicKey.x963Representation
-        precondition(publicKey.count == 65 && credentialID.count < 256)
-        let cose = Data([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20])
+        precondition(publicKey.count == 65)
+        return  Data([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20])
             + publicKey.subdata(in: 1..<33) + Data([0x22, 0x58, 0x20]) + publicKey.subdata(in: 33..<65)
+    }
+
+    static func registration(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL) throws -> Payload {
+        precondition(credentialID.count < 256)
+        let cose = cosePublicKey(key)
         let authData = Data(SHA256.hash(data: Data(origin.host!.utf8))) + Data([0x45, 0, 0, 0, 0])
             + Data(repeating: 0, count: 16) + Data([0, UInt8(credentialID.count)]) + credentialID + cose
         let attestation = Data([0xa3]) + text("fmt") + text("none")
@@ -58,10 +63,11 @@ enum PasskeyRealmFixture {
             attestationObject: PasskeyController.base64(attestation))))
     }
 
-    static func assertion(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL, counter: UInt32, flags: UInt8 = 0x05) throws -> Payload {
+    static func assertion(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL, counter: UInt32,
+                          flags: UInt8 = 0x05, relyingPartyID: String? = nil) throws -> Payload {
         let client = try clientData(type: "webauthn.get", challenge: challenge, origin: origin)
         let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
-        let authData = Data(SHA256.hash(data: Data(origin.host!.utf8))) + Data([flags]) + count
+        let authData = Data(SHA256.hash(data: Data((relyingPartyID ?? origin.host!).utf8))) + Data([flags]) + count
         let signature = try key.signature(for: authData + Data(SHA256.hash(data: client))).derRepresentation
         let id = PasskeyController.base64(credentialID)
         return Payload(credential: .init(id: id, rawId: id, response: .init(clientDataJSON: PasskeyController.base64(client),
