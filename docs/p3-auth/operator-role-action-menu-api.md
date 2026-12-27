@@ -23,12 +23,12 @@
 | 수용 기준 | 이슈 본문의 상태 | 이미 있는 근거 | 이 문서이 보태는 것 |
 | --- | --- | --- | --- |
 | 화면별 목적, 데이터 출처, API logical ID, 필요 role/action, 상태, 직접 URL을 표로 만든다. | 완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절에서 같은 표를 현재 코드의 파일:줄로 다시 대조했다. |
-| 10개 메뉴 각 예시 화면의 표, 필터, 상세, 빈 상태를 제공한다. | 미완료 | [시안·제품 대응 및 감소 모션](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268080653) | 제품 쪽 구현 여부만 3절에 적었다. 시안 원본은 열지 않았다. |
-| 미구현 서버 작업은 버튼을 활성화하지 않으며 시안 예시 데이터임을 명시한다. | 충족(확인한 범위) | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절 (c)열에 코드 근거를 붙였다. 제품에는 미구현 동작을 비활성 상태로 보여 주는 버튼이 없고, 미구현 메뉴는 렌더링 자체가 없다. 구현된 동작의 버튼은 입력이 유효하지 않을 때만 비활성이 된다. 2026-12-25에 최종 시안의 미연결 버튼 네 개를 60건으로 눌렀을 때 네트워크 요청은 0건이고 열린 대화 상자마다 예시 자료 표시가 있었다([수용 원장](../p4-validation/acceptance-ledger.md#598-605-606-607-시험-id)의 `SR-OPERATOR-594-WT-DEMO-01`). 확인한 범위에서는 기준을 충족한다. |
+| 10개 메뉴 각 예시 화면의 표, 필터, 상세, 빈 상태를 제공한다. | 미완료 | [시안·제품 대응 및 감소 모션](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268080653) | 3절은 제품의 구현 범위다. 2026-12-27 [최종 시안 240조합](operator-console.md#최종-관리자-시안의-동작-범위)에서 9개 표, 7개 필터 메뉴, 6개 상세 경로를 확인했다. 빈 결과를 표시한 메뉴는 5개다. |
+| 미구현 서버 작업은 버튼을 활성화하지 않으며 시안 예시 데이터임을 명시한다. | 충족(확인한 범위) | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883) | 3절 (c)열에 코드 근거를 붙였다. 제품에는 미구현 동작을 비활성 상태로 보여 주는 버튼이 없고, 미구현 메뉴는 렌더링 자체가 없다. 구현된 동작도 입력이 유효하지 않거나 처리 중이면 제출을 제한한다. 결과가 불확실할 때의 재시도는 동작별로 다르다. 2026-12-25에 최종 시안의 미연결 버튼 네 개를 60건으로 눌렀을 때 네트워크 요청은 0건이고 열린 대화 상자마다 예시 자료 표시가 있었다([수용 원장](../p4-validation/acceptance-ledger.md#598-605-606-607-시험-id)의 `SR-OPERATOR-594-WT-DEMO-01`). 확인한 범위에서는 기준을 충족한다. |
 | Object DS, 커스텀 드롭다운, 감소 모션, 3언어, 390 폭 표 간격을 검증한다. | 미완료 | [main 감사 표·모바일 메뉴 검증](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7506312439), `web/e2e/operator.spec.ts`의 `mock operator screens {언어} {테마} {크기}` | 3언어, 2테마, 390과 1280 폭의 12건이 감소 모션 설정으로 [`c452590` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서 통과했다. 제목, 가로 넘침, 역할 드롭다운의 키보드와 포커스를 판정한다. 응답은 모의 API다. 운영자 호스트의 실제 화면은 미확인이다. |
 | 메뉴 숨김·disabled 이유와 직접 API deny를 별도로 검증한다. | 완료 | [UI·서버 독립 검증](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7457733522) | 추가 사항이 없다. |
 | 각 메뉴의 API/action과 담당 이슈를 P3 신규, P2 재사용, P4 선행, 읽기 전용, 미구현으로 분류한다. | 미완료 | [메뉴별 대응표](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7455220883)의 "허용 및 담당" 열 | 3절의 "분류" 열이 이 기준의 초안이다. 결제 업무의 수용은 [#585](https://github.com/object-so/swiftregistry-io/issues/585), 격리 업무의 수용은 [#606](https://github.com/object-so/swiftregistry-io/issues/606)에 남아 있다. |
-| 감사 보존, 접근, 검색, export, 폐기 정책과 결정 책임을 정한다. | 미완료 | [런북 초안 14행](operator-access-review-runbook.md) | 범위 밖이다. 5절 P1에 화면 노출과 정책 미정의 충돌만 적었다. |
+| 감사 보존, 접근, 검색, export, 폐기 정책과 결정 책임을 정한다. | 미완료 | [런북 초안 14행](operator-access-review-runbook.md) | 5절 P1에 현재 접근 범위와 미결 정책을 구분했다. |
 | 민감 작업 결과는 처리 중, 완료, 거부, 확인 필요를 구분하고 상태 조회, 상관 ID, 재시도, 담당 역할 안내를 제공한다. | 미완료 | [결제·감사·격리 화면 근거의 교차 연결](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7268039109) | 3절 (d)열과 4절 C1, C2에 조사 당시 코드의 상태 표시와 빈틈을 적었다. `f298af3`의 `mock operator screens` 시험이 완료, 거부(404, 409), 결과 미확정(503) 문구와 취소 작업 ID를 판정하고 [`c452590` 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51705469165/job/159836975400)에서 통과했다. 운영자 호스트의 실제 화면은 미확인이다. |
 
 ## 2. #593 역할×동작 표
@@ -154,7 +154,7 @@ split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록�
 | security (보안 사건) | 미구현이다. 사건 목록과 상세가 없다. 릴리스 격리는 packages 행에 있다. | 운영자용 사건 API가 없다. | 메뉴 항목과 버튼이 렌더링되지 않는다. | 해당 없음 | 미구현 |
 | billing (구독·결제) | 결제 시도 단건 조회, 취소, 대사, 미적용 종결을 제공한다. 주문 목록은 없다. | 최고운영자가 `lookupOperatorPayment`와 `reconcileOperatorPayment`를 사용한다. `cancelPayment`는 시도 ID·금액·예상 잔액·사유, `closePaymentCancellation`은 작업 ID·사유에 UV 재인증을 요구한다. | 취소는 `cancellationEnabled`, 대사는 대기 작업 ID, 종결은 대기 작업 ID와 종결 권한이 필요하다. | 작업 ID와 대기·거부·확인을 표시한다. 완료 요청 404·409는 거부 사유를 표시한다. 응답이 유실되면 결제를 다시 조회한다. | P3 신규(#595 인가·감사), P2 재사용(#585 결제 효과) |
 | incidents (상태·공지) | 운영자 화면에는 구현이 없다. | 운영자용 쓰기 API가 없다. 공개 상태 조회 계약은 [화면 계약 13행](operator-console.md)이 언급하지만 이번 조사에서 해당 API를 확인하지 않았다. | 메뉴 항목과 버튼이 렌더링되지 않는다. | 해당 없음 | 미구현 (공개 조회 계약은 미확인) |
-| audit (감사 로그) | 구현됐다. `web/components/OperatorAudit.tsx`가 `#operator-audit` 섹션이다. | `listOperatorAudit`(`GET /audit`)은 superadmin과 auditor에게 허용된다. 내보내기는 `exportAudit` 키이며 superadmin, UV 재인증, 사유가 필요하다. | 메뉴는 화면이 역할 이름을 직접 보고 판단한다(`OperatorIdentity.tsx:80`, `:86`, `:124`). 내보내기 폼은 `exportAudit` 키가 있고 목록 조회가 성공했을 때만 렌더링된다(`OperatorAudit.tsx:108`). 기간별 내보내기와 폐기 관련 요소는 렌더링되지 않는다. | 내보내기는 처리 중, 실패, 결과 미확정을 구분하고(`:20`, `:116`), 결과 미확정이면 같은 화면에서 재제출을 막는다(`:28`). 조회는 로딩, 빈 결과, 검색 결과 없음, 접근 거부, 실패와 재시도를 구분한다(`:118-121`). 내보낸 파일 이름에 작업 ID가 들어간다(`:54`). | P3 신규(#595) |
+| audit (감사 로그) | 구현됐다. `web/components/OperatorAudit.tsx`가 `#operator-audit` 섹션이다. | `listOperatorAudit`(`GET /audit`)은 superadmin과 auditor에게 허용된다. 내보내기는 `exportAudit` 키이며 superadmin, UV 재인증, 사유가 필요하다. | 메뉴는 화면이 역할 이름을 직접 보고 판단한다(`OperatorIdentity.tsx:80`, `:86`, `:124`). 내보내기 폼은 `exportAudit` 키가 있고 목록 조회가 성공했을 때만 렌더링된다(`OperatorAudit.tsx:108`). 기간별 내보내기와 폐기 관련 요소는 렌더링되지 않는다. | 내보내기는 처리 중, 파일 준비, 거부, 실패, 결과 미확정을 구분한다. 검증한 작업 ID를 준비 문구와 파일 이름에 넣는다. 미확정이면 같은 화면에서 다시 제출할 수 없다. 조회는 로딩, 빈 목록, 검색 결과 없음, 접근 거부, 실패와 재시도를 구분한다. | P3 신규(#595) |
 | operator policy (운영자 정책) | 구현됐다. 섹션은 `web/components/OperatorIdentity.tsx:133-137`이고 본문은 `web/components/OperatorInvitations.tsx`이다. | `operatorActionOptions`와 `completeOperatorAction`의 `invite`, `cancelInvitation`, `grantRole`, `revokeRole`을 사용한다. 대상 목록은 `operatorMe`의 `roleTargets`이다. 모두 superadmin만 허용된다. | 섹션은 `invite` 키가 있을 때만 나타난다(`OperatorIdentity.tsx:83`, `:133`). 역할 변경 영역은 `grantRole` 또는 `revokeRole` 키가 있을 때만 나타난다(`OperatorInvitations.tsx:105`). 버튼은 입력이 유효하지 않으면 비활성이다(`:102`, `:122-123`). 시안의 운영자 목록 표는 렌더링되지 않는다. | 처리 중(`:102`), 역할 변경 완료(`:125`), 초대 전송·취소 완료(`:132`), 패스키 확인 중단과 결과 미확인(`:84`, `:93`)을 구분한다. 결과 미확인 문구는 자동 재요청을 하지 않으며 초대 메일과 감사 기록을 확인하라고 안내한다(`web/messages/ko.json:60`). 401과 403은 로그인 화면으로 이동시킨다(`:83`). 초대 ID는 표시하지만(`:131`) 역할 변경에는 상관 ID가 없다. | P3 신규(#593) |
 
 ### 3.3 메뉴 밖에 있는 동작
@@ -174,7 +174,7 @@ split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록�
 | 항목 | 수정 결과 | 시험 |
 | --- | --- | --- |
 | C1 | 서명 검증 뒤 업무 처리에서 발생한 대상 부재는 404, 상태 충돌은 409다. 거부 감사와 증명 소비는 유지한다. 화면은 두 경우 모두 신원을 유지하고 거부 사유를 표시한다. | `OperatorCancellationDBTests.swift`의 도우미 `verifyCancellationOutcomes`가 없는 작업의 404와 중복 대기 취소의 409를 확인한다. 웹은 `web/components/OperatorPayment.test.tsx`가 다룬다(`926a91d`). 이때 빠졌던 역할 변경은 2026-12-25에 고쳤고(`b663980`, `f298af3`) 아직 배포하지 않았다. 대상 없음·비활성은 404, 마지막 최고운영자 회수는 409이며 `testRoleChangeReportsMissingTargetAndLastSuperadmin`이 확인한다. |
-| C2 | 최고운영자가 접수 30분 뒤 패스키로 종결을 요청한다. 커밋 뒤 유효한 결제사 조회에서 취소가 확인되면 확인 처리하고 해당 참조가 전혀 없으면 거부로 종결한다. 검증 실패나 같은 참조의 미완료 기록은 대기로 남긴다. 재전송하지 않는다. 다른 결제사 자격으로 만든 작업의 종결은 409로 거부한다. 결제사 잔액이 내부 잔액과 달라 취소를 거부하면 결제 재대사를 예약한다(`8631b8a`). | 같은 도우미가 30분 전 종결의 409와 자격이 바뀐 뒤 종결의 409를 확인한다. `OperatorActionContextTests.swift`의 `closureProofBindsOperationAndReason`이 증명 결합을, `OperatorPaymentRouteDBTests.swift`의 `testUnappliedCancellationStaysPendingAndBlocksASecondOperation`이 미적용 취소의 대기 유지를 확인한다. 같은 파일의 도우미 `verifySubmissionReauthorization`은 결제사 호출을 기다리는 도중 세션이 폐기된 경우를 다룬다 |
+| C2 | 최고운영자가 접수 30분 뒤 패스키로 종결을 요청한다. 커밋 뒤 결제사에서 적용된 취소는 대사한다. 참조가 없으면 [종결 트랜잭션에서 다시 인가](impact-and-rollback.md#미적용-취소의-종결과-대사)한 뒤 거부로 종결한다. 권한을 잃으면 대기로 남긴다. 검증 실패나 같은 참조의 미완료 기록은 대기로 남긴다. 재전송하지 않는다. 다른 결제사 자격으로 만든 작업의 종결은 409로 거부한다. 결제사 잔액이 내부 잔액과 달라 취소를 거부하면 결제 재대사를 예약한다(`8631b8a`). | 같은 도우미가 30분 전 종결의 409와 자격이 바뀐 뒤 종결의 409를 확인한다. `OperatorActionContextTests.swift`의 `closureProofBindsOperationAndReason`이 증명 결합을, `OperatorPaymentRouteDBTests.swift`의 `testUnappliedCancellationStaysPendingAndBlocksASecondOperation`이 미적용 취소의 대기 유지를 확인한다. 같은 파일의 도우미 `verifySubmissionReauthorization`은 결제사 호출을 기다리는 도중 세션이 폐기된 경우를 다룬다 |
 | C3 | split 엣지가 신뢰 발행 등록과 공급망 후보의 단건 조회를 전달한다. 식별자 한 조각만 허용한다. | `scripts/tests/test_host_migration_configuration.py`와 엣지 fixture `scripts/test-host-migration-edge.py`(`7ab85a8`) |
 | C4 | 대사 요청은 작업 ID를, 민감 작업 거부는 요청 대상 ID가 있으면 그 ID를 기록한다. | `OperatorPaymentRouteDBTests.swift`의 `testOperatorPaymentReconcileRequiresSuperadminAndNeverResubmits`가 대사 요청 감사와 대사 확인 감사의 대상 ID를 확인한다. `OperatorCancellationDBTests.swift`의 도우미 `verifyCancellationOutcomes`는 작업 ID로 찾은 감사 기록에 민감 작업 거부가 들어 있는지 확인한다 |
 
@@ -244,7 +244,7 @@ split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록�
 
 | 번호 | 내용 | 근거 |
 | --- | --- | --- |
-| P1 | 감사 보존·폐기 정책이 미정인 상태에서 감사 조회와 내보내기가 이미 화면에 노출돼 있다. 화면 계약 문서는 정책 확정 뒤 노출한다고 적는다. 정책을 먼저 정할지, 문서를 현재 상태(자동 폐기 보류)에 맞출지 결정이 필요하다. | `docs/p3-auth/operator-console.md:35`, `web/components/OperatorIdentity.tsx:124-126`, `docs/p3-auth/operator-access-review-runbook.md:14-16` |
+| P1 | 현재 감사 담당자와 최고운영자는 조회할 수 있고, 최고운영자는 재인증하면 내보낼 수 있다. 화면 계약도 이 동작을 명시한다. 보존 기간과 폐기 절차를 확정할 때까지 자동 폐기를 보류한다. 운영의 실제 열람·내보내기 감사는 별도로 확인한다. | `docs/p3-auth/operator-console.md:35`, `web/components/OperatorIdentity.tsx:124-126`, `docs/p3-auth/operator-access-review-runbook.md:14-16` |
 | P2 | operator, billing, support 역할에는 허용 동작이 하나도 없다. #593의 권고안은 billing에 청구 업무, operator에 운영 업무, support에 제한 조회를 둔다. 결제 요약 조회도 현재는 billing에게 거부된다. 권고안을 구현할지, 현재 상태를 확정할지 결정이 필요하다. | `OperatorActionContext.swift:17-23`, `OperatorPaymentController.swift:23`, `docs/p3-auth/operator-authorization.md:19` |
 | P3 | 조회 권한이 동작 키로 표현되지 않는다. #593 본문은 UI 메뉴 권한과 API 권한을 동일 action key에 연결한다고 적고, #594의 첫 대응 코멘트는 역할 키를 메뉴 표시 권한으로 해석하지 않는다고 적는다. 그러나 감사 조회는 서버와 화면이 각각 역할 이름을 직접 검사한다. 조회용 키를 추가할지, 계약 문구를 고칠지 결정이 필요하다. | `OperatorAuditController.swift:34`, `web/components/OperatorIdentity.tsx:80`, 2.3절 표 B |
 | P4 | 두 단건 조회를 엣지에서 허용하기로 확정했다. 현재 최고운영자 권한은 유지한다. 메뉴 배치와 역할 확대는 미정이다. | 3.3절, C3 |
@@ -256,7 +256,7 @@ split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록�
 
 ## 6. 최초 조사 당시 미확인 항목
 
-- 시안 원본(Claude Design 내보내기)은 열지 않았다. 시안 쪽의 메뉴 수, 키 이름, 예시 데이터 표시는 이슈 코멘트의 기록만 인용했다.
+- 최초 조사에서는 시안 메뉴 수와 예시 표시를 이슈 코멘트에서 인용했다. 2026-12-27에 원본 ZIP과 [메뉴별 동작](operator-console.md#최종-관리자-시안의-동작-범위)을 다시 확인했다.
 - 마지막 최고운영자 보호와 세션 폐기를 담당하는 DB 규칙의 정의 위치는 읽지 않았다.
 - 공개 상태 조회 API와 복구 화면이 호출하는 API는 확인하지 않았다.
 - 2.4절과 4절의 테스트 부재는 `server/Tests` 문자열 검색 결과에 근거한다. 검색에 잡히지 않는 방식으로 작성된 테스트가 있을 수 있다.
