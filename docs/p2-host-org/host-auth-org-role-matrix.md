@@ -12,6 +12,9 @@
 
 ## 1. 수용 기준과 확인된 근거
 
+2026-12-27 [현행 호스트 유지 결정](infra-transition.md#현행-호스트-유지-결정)에 따라 app을 계속 쓴다.
+전환 일정과 종료 시각은 없다. 아래 전환 조합은 향후 검증 범위로 남긴다. 현재 호스트에서 운영자 경로를 노출하지 않는다.
+
 ### 1.1 #587 수용 기준 9개의 현재 상태
 
 이슈 본문(https://github.com/object-so/swiftregistry-io/issues/587)의 체크 상태를 그대로 옮겼다. 상위 이슈는 #580이고, #580에서는 #581, #582, #583, #584, #586이 닫혔으며 #585와 #587이 열려 있다.
@@ -23,10 +26,10 @@
 | 3 | 패스키 분실, IdP 실패, 메일 지연, 일부 DNS 반영, 구/신 버전 혼재, 중간 권한 회수, 결제 webhook 지연 시나리오 검증 | 미체크 | 격리 실증은 C-7192128024, C-7206105794, C-7206204574, C-7505238898, C-7517367997, C-7526269939에 있다. | 실제 IdP, 외부 메일, 실제 DNS에서의 실행이 남아 있다. 4.1절에 시나리오별로 나누었다. |
 | 4 | 롤백 시 복구 가능/불가 항목과 운영 절차 명시 | 체크 | `docs/p2-host-org/infra-transition.md:65-76`, C-7523457223, C-7505718353 | 없음(문서 기준). |
 | 5 | registry/artifact 계약 불변, 교차 조직 누출 0, 인가 우회 0, 새 오과금 0, 핵심 복구 성공을 필수 gate로 둠 | 미체크 | 엣지 230건은 C-7456133961에, 운영 스크립트 288/290건은 C-7285751941에 있다. | gate 정의 문서와 운영 실행 결과가 필요하다. 3절 N1 항목이 "registry 계약"과 직접 관련된다. |
-| 6 | critical 결정의 별도 결정 이슈 | 미체크 | 배포 환경 파일의 불변 버전 보관은 [#627](https://github.com/object-so/swiftregistry-io/issues/627)에 열려 있다. | 다음 세 가지는 결정 후보이며 아직 이슈로 등록하지 않았다. console과 admin 호스트 전환의 승인과 순서, `LEGACY_APP_ORIGIN_UNTIL`의 기한과 종료 조건, 전환 중단 담당자와 경보 수신처다. |
+| 6 | 주요 결정을 별도 이슈로 등록 | 미체크 | [#646](https://github.com/object-so/swiftregistry-io/issues/646) 전환 연기, [#647](https://github.com/object-so/swiftregistry-io/issues/647) app 유지, [#627](https://github.com/object-so/swiftregistry-io/issues/627) 환경 파일 운영 전환 보류, [#648](https://github.com/object-so/swiftregistry-io/issues/648) 현행 연락 체계 유지 | 네 결정을 [전환 계획](infra-transition.md#현행-호스트-유지-결정)에 반영했다. 전환 재개와 운영 실증은 보류한다. |
 | 7 | fixture 준비, 실행, 정리 명령과 통제 가능한 clock/event | 미체크 | `scripts/test-host-migration-edge.py`, C-7192128024. 명령과 플래그는 [수용 원장](../p4-validation/acceptance-ledger.md#fixture-준비-실행-정리)에, 지연과 역전의 통제 방법은 [사건 통제 표](../p4-validation/acceptance-ledger.md#사건-순서와-지연의-통제)에 모았다. | `HostMigrationBrowserFixtureTests`와 `RecoveryBrowserFixture`는 CI에서 skip된다고 C-7141564551이 적고 있다. 격리 실행의 컨테이너, 볼륨, 네트워크를 지우는 명령은 [정리 명령](infra-transition.md#격리-fixture의-정리-명령)에 있다. 2026-12-25에 임시 스크립트의 fixture로 실행해 0건을 확인했고, 두 저장소 fixture로는 실행하지 않았다. 인증서는 실행 디렉터리와 함께 지운다. |
 | 8 | rollback 3단계 분리 | 체크 | C-7456133961 | 없음(문서 기준). |
-| 9 | 운영 신호, 경보, 중단 판단 담당 역할과 P3/P4 인계 URL | 미체크 | `docs/p2-host-org/infra-transition.md`의 역할 분리와 #593, #595, #606 인계 | 신호와 기존 담당 역할은 [수용 원장](../p4-validation/acceptance-ledger.md#회귀-신호와-중단-역할)에 모았다. 경보 수신처와 실제 담당자는 소유자 결정이 남아 있다. |
+| 9 | 운영 신호, 경보, 중단 판단 담당 역할과 P3/P4 인계 URL | 미체크 | `docs/p2-host-org/infra-transition.md`의 역할 분리와 #593, #595, #606 인계 | 신호와 기존 담당 역할은 [수용 원장](../p4-validation/acceptance-ledger.md#회귀-신호와-중단-역할)에 모았다. 기존 연락 체계를 유지한다. 전환을 다시 검토할 때 중단 권한자·대리자와 실제 경보 수신을 확인한다. |
 
 이슈 코멘트에서 반복해서 "미완료"로 적힌 항목은 다음과 같다: console과 admin의 공개 DNS가 NXDOMAIN인 점, 로그인 후 조직 0/1/many와 역할별 화면, 운영자 전용 호스트, 실제 IdP와 외부 메일, 운영 전환과 롤백, #627의 운영 보관소와 역할과 키 승인(C-7524784340, C-7598739839, C-7598785492). 이 가운데 조직 수와 역할별 화면은 2026-12-25 기준으로 모의 API E2E가 있고(N4), 운영 로그인 확인만 남았다.
 
@@ -226,7 +229,7 @@ B8, B8a, B11, B11a, B11b의 판정은 2026-12-25에 서버 코드를 다시 읽�
 
 ### 4.2 rollback 3단계의 분류
 
-단계 구분은 C-7456133961과 `docs/p2-host-org/infra-transition.md:65-76`을 따른다.
+현재는 전환 전 단계다. app 종료 시한을 새로 지정하지 않는다. 단계 구분은 C-7456133961과 `docs/p2-host-org/infra-transition.md:65-76`을 따른다.
 
 | 단계 | 문서로 확정할 수 있는 항목 | 운영 실행이 필요한 항목 |
 |---|---|---|

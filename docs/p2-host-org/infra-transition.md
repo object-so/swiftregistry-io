@@ -3,6 +3,26 @@
 상위 계약은 [host-contract.md](host-contract.md), 공식 자료는
 [infra-primary-research.md](infra-primary-research.md)다. 이 단계는 전환을 준비하며 운영 DNS를 변경하지 않는다.
 
+## 현행 호스트 유지 결정
+
+2026-12-27에 고객 대시보드를 `app.swiftregistry.io`에 유지하기로 했다. console·admin 전환 일정은 잡지 않았다.
+기존 세션과 패스키의 출처, 초대와 복구 링크, 결제 콜백 주소를 그대로 둔다. 운영자 경로를 app에 열지 않는다.
+아래 준비·전환·복귀 절차는 전환을 다시 검토할 때 사용한다.
+
+| 결정 | 지금 적용할 범위 | 다시 검토할 조건 |
+|---|---|---|
+| [#646 전환 연기](https://github.com/object-so/swiftregistry-io/issues/646) | 대안 (나)를 채택했다. 기존 DNS·TLS·Caddy 설정과 배포 경로를 유지한다. `HOST_MIGRATION_PROFILE`은 활성화하지 않는다. | 이전을 다시 제안할 때 console과 admin의 순서, 인증 복구 수단, 결제 콜백과 배포 묶음의 복귀 가능성을 각각 검토한다. |
+| [#647 기존 app 유지](https://github.com/object-so/swiftregistry-io/issues/647) | app은 현행 호스트다. 종료일을 지정하지 않고 `LEGACY_APP_ORIGIN_UNTIL`을 새로 설정하지 않는다. | 전환 시각이 정해지면 초대·세션의 최장 유효 기간과 미완료 복구, 기존 RP에만 등록한 패스키를 대조한 뒤 종료 조건과 UTC 시각을 정한다. |
+| [#627 운영 전환 보류](https://github.com/object-so/swiftregistry-io/issues/627) | 환경 파일 복원 경로를 바꾸지 않는다. 새 보관소를 만들거나 S3·IAM·키 정책을 변경하지 않는다. | 보관 방식, 접근 역할, 암호화·키 복구, 버전 보존·삭제 보호를 확정한 뒤 이전 버전 조회와 잘못된 버전·권한 거부를 시험한다. 마지막 성공 배포의 체크포인트와 대조하고 실제 복원을 확인한다. |
+| [#648 기존 연락 체계 유지](https://github.com/object-so/swiftregistry-io/issues/648) | 전환 전용 담당자나 경보 수신처를 새로 지정하지 않는다. 현행 대응 체계를 유지한다. | 전환 일정을 다시 잡거나 책임·연락 경로가 바뀌면 중단 권한자와 대리자, 신호별 담당 역할과 수신 경로를 확인한다. 시험 경보의 수신과 응답을 기록한 뒤 전환 여부를 판단한다. |
+
+[#587](https://github.com/object-so/swiftregistry-io/issues/587)에서 기존 호스트의 인증·권한·조직 분리 회귀는 계속 검사한다.
+DNS 일부 반영, 실제 외부 인증과 결제 복귀, 운영 환경 파일 복원, 전환 중단과 경보 수신은 실증하지 않았다.
+전환 전에는 새 호스트에 쓰지 않는다. 전환을 재개했다가 신규 쓰기 후 멈추게 되면
+[단계별 복귀](#전환-단계별-복귀)를 따르고 폐기한 자격과 완료한 결제를 되살리지 않는다.
+[권한 회수](../p3-auth/operator-access-review-runbook.md#역할-회수)와
+[운영 신호](../p4-validation/acceptance-ledger.md#회귀-신호와-중단-역할)는 별도로 확인한다.
+
 ## 현재 확인한 경계
 
 2026-11-09 Route53 읽기 전용 조회에서 기존 공개·app·registry·artifacts·별칭 A 레코드가
