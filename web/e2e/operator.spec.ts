@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { components } from "../lib/api/management";
 import type { Dictionary } from "../lib/i18n";
-import { expectNoHorizontalOverflow, expectScreen, screenCases } from "./screen";
+import { expectNoHorizontalOverflow, expectScreen, expectVariant, messages, screenCases } from "./screen";
 
 function operatorCopy(locale: "en" | "ja" | "ko"): Dictionary["operatorAuth"] {
   const dictionary: Dictionary = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
@@ -325,6 +325,90 @@ test("operator messages have the same non-empty keys in every language", () => {
     typeof child === "object" ? keys(child, `${path}${key}.`) : child.trim() ? [path + key] : []).sort();
   expect(keys(en)).toEqual(keys(ko));
   expect(keys(ja)).toEqual(keys(ko));
+});
+
+test.describe("operator policy layout", () => {
+  test.use({ hasTouch: true });
+  const sizes = screenCases.flatMap(screen => screen.width === 390 ? [{ ...screen, width: 320 }, screen] : [screen]);
+  for (const { locale, theme, width, height } of sizes) for (const motion of ["no-preference", "reduce"] as const) {
+    test(`${locale} ${theme} ${width}x${height} ${motion}`, async ({ page }) => {
+      const { operatorAuth: t, wordmark, actions } = messages(locale);
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.addInitScript(value => localStorage.setItem("theme", value), theme);
+      const { submittedActions } = await mockOperator(page, { signedIn: true, role: "superadmin" });
+      await page.goto(`${origin}/${locale}/operator#operator-policy`);
+      const roles = page.getByRole("group", { name: t.roleManagement.title, exact: true });
+      await expect(roles.locator("legend")).toHaveText(t.roleManagement.title);
+      await expectVariant(page, locale, theme);
+      await expectScreen(page, page.getByRole("heading", { name: t.policy, exact: true }));
+
+      const banner = page.getByRole("banner");
+      const brand = banner.getByRole("link", { name: wordmark });
+      const language = banner.getByRole("combobox", { name: actions.language });
+      const toggle = banner.getByRole("button", { name: actions.theme });
+      await brand.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+      const header = (await banner.boundingBox())!;
+      const parts = [brand, banner.getByText(t.eyebrow, { exact: true }), language, toggle];
+      const boxes = await Promise.all(parts.map(async part => {
+        await expect(part).toBeVisible();
+        return (await part.boundingBox())!;
+      }));
+      for (const [index, box] of boxes.entries()) {
+        expect.soft(box.y - header.y).toBeGreaterThanOrEqual(12);
+        expect.soft(header.y + header.height - box.y - box.height).toBeGreaterThanOrEqual(12);
+        expect.soft(box.x).toBeGreaterThanOrEqual(0);
+        expect.soft(box.x + box.width).toBeLessThanOrEqual(width);
+        // A wrapped label is fine. Two controls may not occupy the same space.
+        for (const other of boxes.slice(index + 1)) {
+          const gap = Math.max(other.x - box.x - box.width, box.x - other.x - other.width,
+            other.y - box.y - box.height, box.y - other.y - other.height);
+          expect.soft(gap).toBeGreaterThanOrEqual(8);
+        }
+      }
+
+      // Native fieldset borders bisect legends. Measure the visible rule and the text separately.
+      const spacing = await roles.evaluate(fieldset => {
+        const legend = fieldset.querySelector("legend")!;
+        const rule = legend.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(legend);
+        const first = fieldset.querySelector("button, input")!.getBoundingClientRect();
+        const style = getComputedStyle(legend);
+        return {
+          fieldsetBorder: getComputedStyle(fieldset).borderTopWidth,
+          ruleWidth: rule.width, groupWidth: fieldset.getBoundingClientRect().width,
+          line: style.borderTopWidth, style: style.borderTopStyle,
+          above: text.getBoundingClientRect().top - rule.top - parseFloat(style.borderTopWidth),
+          below: first.top - rule.bottom,
+        };
+      });
+      expect.soft(spacing).toMatchObject({ fieldsetBorder: "0px", ruleWidth: spacing.groupWidth, line: "1px", style: "solid" });
+      expect.soft(spacing.above).toBeGreaterThanOrEqual(20);
+      expect.soft(spacing.below).toBeGreaterThanOrEqual(20);
+
+      await language.tap();
+      await expect(page.getByRole("listbox", { name: actions.language })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(language).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(toggle).toBeFocused();
+      await toggle.tap();
+      await expectVariant(page, locale, theme === "dark" ? "light" : "dark");
+      await toggle.tap();
+      await expectVariant(page, locale, theme);
+      const target = roles.getByRole("combobox", { name: t.roleManagement.target, exact: true });
+      await target.tap();
+      await page.getByRole("option", { name: roleTarget.email, exact: true }).tap();
+      await expect(target).toBeFocused();
+      await page.keyboard.press("Tab");
+      const id = roles.getByRole("textbox", { name: t.roleManagement.operatorID });
+      await expect(id).toBeFocused();
+      await expect(id).toHaveValue(roleTarget.id);
+      await expectNoHorizontalOverflow(page);
+      expect(submittedActions).toEqual([]);
+    });
+  }
 });
 
 for (const locale of ["ko", "en", "ja"] as const) for (const theme of ["dark", "light"]) for (const [width, height] of [[390, 844], [1280, 900]]) {

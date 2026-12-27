@@ -17,12 +17,12 @@ export default async function OperatorLayout({ children, params }: { children: R
   const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://swiftregistry.io").replace(/\/+$/, "");
   return <>
     <header className="border-b border-line">
-      <div className="flex min-h-16 items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Link href={`${site}/${locale}`} aria-label={dict.wordmark}><Logo /></Link>
+      <div className="flex min-h-16 flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <Link href={`${site}/${locale}`} aria-label={dict.wordmark} className="inline-flex min-h-9 items-center"><Logo /></Link>
           <span className="text-[12px] font-semibold text-accent-ink">{dict.operatorAuth.eyebrow}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-2"><LangToggle locale={locale} label={dict.actions.language} /><ThemeToggle label={dict.actions.theme} /></div>
+        <div className="ml-auto flex shrink-0 items-center gap-2"><LangToggle locale={locale} label={dict.actions.language} /><ThemeToggle label={dict.actions.theme} /></div>
       </div>
     </header>
     <div className="flex-1">{children}</div>

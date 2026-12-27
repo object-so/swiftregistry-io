@@ -8,7 +8,7 @@
 | 공개 사이트와 사용자 콘솔 | `Swift Registry.dc.html`의 화면 인덱스 74개를 한국어·영어·일본어, 390×844·1280×900, 다크·라이트로 실행했다. 기존 444회와 후속 444회가 모두 통과했다. [수용 원장](acceptance-ledger.md)은 이 기록을 `SR-DESIGN-607-MATRIX-01`로 부른다. 시안만 연 기록이며 제품과 비교한 기록이 아니다. | 인덱스에 포함되지 않은 세부 상태와 운영 UI 수용을 확인해야 한다. [기존 화면 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295862308), [후속 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7374396614) |
 | 운영자 콘솔 | 새 ZIP의 `Swift Registry Admin.dc.html`에서 진입점 18조합, 내부 메뉴 11개, 상세 6개를 검증했다. 390px에서 상세 6개를 한국어·영어·일본어와 다크·라이트로 조합해 36회 통과했다. Enter·Space 열기, 목록 초점 복귀와 가로 넘침을 확인했다. | 운영 권한·감사 정책과 운영 호스트는 #587·#593·#595에서 검증한다. [운영자 키보드 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295886879) |
 | 운영자 상세 주소 | 390px에서 6개 상세의 새 탭·새로고침·뒤로·앞으로 이동과 행 초점 복귀를 확인했다. 존재하지 않는 대상 여섯 건은 샘플을 노출하지 않았다. | [주소 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295963352) · [누락 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296021650) |
-| 475px와 히어로 | 두 진입점의 475px 12조합에서 폰트 로드와 가로 넘침 부재를 확인했다. 공개 히어로는 390×844와 1280×900, 3언어와 두 테마의 12조합에서 문구·명령·감소 모션을 검증했다. 일반 모션의 커서 시작 및 종료도 확인했다. | [475px](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296042976) · [히어로](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296073259) · [일반 모션](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296109108) |
+| 475px와 히어로 | 두 진입점의 475px 12조합에서 폰트 로드와 가로 넘침 부재를 확인했다. 공개 히어로는 390×844와 1280×900, 3언어와 두 테마의 12조합에서 문구·명령·감소 모션을 검증했다. 일반 모션의 커서 시작 및 종료도 확인했다. | [475px](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296042976), [히어로](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296073259), [일반 모션](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296109108) |
 | 제품 대응표 | 74개 시안 중 59개를 v0.19.0 후보의 제품 경로나 단계와 연결했다. 15개는 시안 전용, 비활성 흐름 또는 관련 제품 화면에서 추가 확인이 필요한 항목이다. | [화면 대응표 확인](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7297628770) · [공개 홈 운영 기준선](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7296132594) |
 | 오프라인 런타임 | ZIP 밖에서 해시를 확인한 세 파일을 지정 URL에만 제공한다. 오프라인 런타임은 원본 ZIP의 일부가 아니다. | ZIP 교체 시 원본과 제공 파일의 해시를 다시 확인한다. |
 | GitHub 추적 | P0~P4 에픽 5개, 하위 연결 41개, 노드 46개, 의존 연결 82개를 API로 확인했다. 해당 범위에서 순환은 0건이었다. #620은 #596의 하위 이슈이며 #607의 선행 조건이다. | 이슈 종료와 배포 후 열린 이슈 및 PR을 다시 집계한다. [관계 검사](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295250598) |
@@ -56,12 +56,45 @@
 
 ### 관측과 후속 수정
 
-2026-12-25에 기록한 네 건 중 제목 두 건은 [`068500f`](https://github.com/object-so/swiftregistry-io/commit/068500fc74379f9a11a6ffb04d058493fec44b5e)에서 고쳤다. 아래 두 시각 관측에는 글자 겹침이나 잘림이 없었다. 시안의 예시 수치와 기능 차이는 결함으로 세지 않았다.
+2026-12-25에 기록한 네 건 중 제목 두 건은 [`068500f`](https://github.com/object-so/swiftregistry-io/commit/068500fc74379f9a11a6ffb04d058493fec44b5e)에서 고쳤다.
+당시 390·1280 폭의 운영자 화면에서는 글자가 겹치거나 잘리지 않았지만, 머리말 위 여백이 좁고 역할 변경 제목 옆에 구분선이 붙었다.
+시안의 예시 수치와 기능 차이는 결함으로 세지 않았다.
 
-- 시각 결함 후보: 운영자 정책 화면의 "운영자 역할 변경" 제목이 구분선 위에 걸쳐 보인다(`web/components/OperatorInvitations.tsx`의 `<legend>`, 390과 1280 폭).
-- 시각 결함 후보: 운영자 콘솔의 390 폭 헤더에서 로고가 위쪽 경계에 붙고 "운영자 콘솔" 표시가 다음 줄로 내려간다(`web/app/[locale]/(operator)/layout.tsx`).
 - 결제 실패 화면에 본문 제목을 추가했다. 기존 오류 안내는 유지한다. `billing.spec.ts`가 3언어·2테마·두 크기에서 확인한다.
 - 초대 수락 화면은 받는 쪽 제목을 쓴다. 자바스크립트를 끈 첫 화면의 안내도 유지한다. `initial-html.spec.ts`와 `recovery.spec.ts`에서 초기 HTML과 수락 전후를 확인한다.
+
+### 운영자 헤더와 역할 변경 제목
+
+[`893ef9f`](https://github.com/object-so/swiftregistry-io/commit/893ef9f44eb99ebdaa5e36dca83fd617b2697553)에서
+세 언어, 두 테마, 일반·감소 모션으로 운영자 정책 화면을 열었다. 320~390px를 1px씩 바꾸고 1280px도 확인했다.
+한 조합에서 각 너비를 한 번씩 측정해 864건이다. 브라우저의 CSS 픽셀을 기준으로 삼았다.
+
+- 헤더의 높이는 최소 64px였다. 로고와 운영자 표시가 두 줄로 배치되면 위아래에 각각 0.61px만 남았다.
+  영어 320~324px에서 로고 링크와 언어 버튼이 최대 4.28px 겹쳤다. 문서 너비를 넘지 않아 가로 스크롤 검사만으로는 발견할 수 없었다.
+- 수정 전 Chromium은 `fieldset`의 위쪽 테두리를 `legend`의 세로 중앙에 그렸다. 제목 바로 옆까지 선이 이어졌지만 글자 위에 선을 긋지는 않았다.
+
+`OperatorLayout`의 헤더에 위아래 여백을 두었다. 로고와 운영자 표시는 줄을 바꿀 수 있고,
+공간이 더 좁으면 언어·테마 버튼이 함께 다음 줄로 내려간다. `OperatorInvitations`는
+역할 변경 입력란을 묶는 `fieldset`과 그 이름을 제공하는 `legend`를 유지한다.
+구분선은 `legend`의 위쪽에 그리고 제목과 20px 간격을 두었다.
+
+| 확인 항목 | 수정 전 | 수정 후 |
+| --- | --- | --- |
+| 320~390px 헤더의 위·아래 여백 | 각각 0.61px | 각각 12px. 심벌 위 여백은 16px |
+| 로고 링크와 언어 버튼의 겹침 | 20건 | 0건. 헤더 항목 사이 최소 8px |
+| 구분선이 제목 글자와 같은 높이에 놓인 캡처 | 72장 중 72장 | 72장 중 0장. 선 아래에서 글자 경계까지 최소 22.84px |
+| 문서 가로 넘침 | 864건 중 0건 | 864건 중 0건 |
+
+구분선은 320·340·360·375·390·1280px에서 캡처한 PNG의 선 위치와 브라우저의 텍스트 영역을 대조했다.
+[운영자 화면 시험](../../web/e2e/operator.spec.ts)의 `operator policy layout`은
+320×844·390×844·1280×900에서 세 언어, 두 테마, 일반·감소 모션을 조합한다.
+수정 전 대표 4건에서 실패했고 수정 후 36건이 모두 통과했다. 언어 메뉴를 터치로 열고 Escape로 닫은 뒤
+초점 복귀와 Tab 순서, 테마 전환, 역할 대상 선택을 검사한다. 이때 역할 변경 요청은 보내지 않는다.
+
+웹 타입 검사와 빌드, 단위 시험 1,387건, 신규 36건을 포함한 E2E 995건이 모두 통과했다.
+Next.js 독립 실행본에서는 운영자 시험 74건과 역할 변경 요청에 503을 돌려주는 모의 시험 36건을 따로 실행했다.
+110건이 모두 통과했고, 오류 안내가 나타난 상태에서도 헤더와 제목의 간격을 확인했다.
+Chromium과 로컬 모의 API로 확인한 결과다. 실제 운영자 호스트와 다른 브라우저는 이번 검사 범위에 없다.
 
 ## 2026-12-27 시안 재대조
 

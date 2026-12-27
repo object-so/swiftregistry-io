@@ -113,8 +113,8 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
         <Button type="submit" className="min-h-12 self-start rounded-[10px]" disabled={pending || !email.trim()}>{pending ? copy.pending : copy.submit}</Button>
       </fieldset>
     </form>
-    {(canGrant || canRevoke) && <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4 border-t border-line pt-5">
-      <legend className="text-lg font-bold text-ink">{roleCopy.title}</legend>
+    {(canGrant || canRevoke) && <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4 pt-5">
+      <legend className="w-full border-t border-line pt-5 text-lg font-bold text-ink">{roleCopy.title}</legend>
       {roleTargets && roleTargets.length > 0 && <Select label={roleCopy.target} locale={locale}
         value={roleTargets.some(value => value.id === target) ? target : ""}
         disabled={pending} onValueChange={setTarget}
