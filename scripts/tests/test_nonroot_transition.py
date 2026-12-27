@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -445,7 +446,12 @@ class TransitionTests(unittest.TestCase):
         fx = self.fixture()
         fx.run('transition', '--execute')
         link = fx.root / 'link'; link.symlink_to(fx.secrets)
-        loose = fx.root / 'loose'; loose.mkdir(mode=0o755); (loose / '.deployment').write_text('x')
+        loose = fx.root / 'loose'
+        loose.mkdir()
+        # A restrictive umask would turn mkdir(mode=0o755) into a valid 0700 fixture.
+        loose.chmod(0o755)
+        self.assertEqual(stat.S_IMODE(loose.stat().st_mode), 0o755)
+        (loose / '.deployment').write_text('x')
         empty = fx.root / 'empty'; empty.mkdir(mode=0o700)
         converted = fx.state['volumes']; before = len(fx.state['calls'])
         for bad in (link, loose, empty, 'relative'):
