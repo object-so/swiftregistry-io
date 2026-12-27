@@ -319,6 +319,13 @@ final class TossBillingDBTests: XCTestCase {
             XCTAssertTrue(orders.first == orders.last)
             let issues = await fake.issues
             XCTAssertEqual(issues, 1)
+            let payment = try await BillingPaymentAttempt.query(on: app.db).filter(\.$organization.$id == org).first()
+            XCTAssertEqual(payment?.paymentStatus, "paid")
+            let confirmation = try await BillingConfirmation.find(quote.requireID(), on: app.db)
+            XCTAssertEqual(confirmation?.state, "completed")
+            let subscription = try await OrganizationSubscription.query(on: app.db).filter(\.$organization.$id == org).first()
+            XCTAssertEqual(subscription?.tier, .pro)
+            XCTAssertEqual(subscription?.status, .active)
             try await app.test(.GET, "api/orgs/\(org)/billing", beforeRequest: Self.session, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
                 let text = res.body.string

@@ -160,6 +160,13 @@ final class FluentTokenStoreTests: XCTestCase {
                 XCTAssertEqual(event?.actorLabel, try XCTUnwrap(identity.tokenID).uuidString)
                 XCTAssertEqual(event?.$organization.id, org)
             }
+            let target = try await self.seedIssuer(app, org: org, label: "target")
+            let revoked = try XCTUnwrap(target.tokenID)
+            let unlabeled = PublishIdentity(organizationID: org, scopes: [.orgAdmin])
+            try await FluentTokenStore(database: app.db, identity: unlabeled).revoke(id: revoked, organizationID: org)
+            let event = try await AuditEvent.query(on: app.db).filter(\.$subject == revoked.uuidString)
+                .filter(\.$action == "token.revoked").first()
+            XCTAssertEqual(event?.actorLabel, "bearer-token")
         }
     }
 
