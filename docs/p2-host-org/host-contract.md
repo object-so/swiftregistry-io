@@ -4,11 +4,18 @@
 
 ## 현재 상태와 결정
 
+2026-12-27 [현행 호스트 유지 결정](infra-transition.md#현행-호스트-유지-결정)에 따라
+사용자 콘솔은 `app.swiftregistry.io`에서 계속 제공한다. app 종료 날짜는 없다.
+아래 소유권 표에서 console과 admin의 역할과 app의 복구 전용 역할은 전환을 재개할 때 적용할 목표다.
+이 결정으로 DNS, 패스키 RP ID, 배포 설정을 바꾸지 않는다.
+
 2026-11-09 KST 읽기 전용 조회에서 `www.swiftregistry.io`, `swiftregistry.net`, `www.swiftregistry.net`은 `swiftregistry.io`로 301 이동했다. `console.swiftregistry.io`와 `admin.swiftregistry.io`는 NXDOMAIN이었다. 공개 호스트의 `/ko/dashboard`는 app으로 307 이동했고, registry 호스트의 같은 경로는 404였다. 조회한 운영 배포 SHA는 미확인이다.
 
 사용자는 www의 현행 301과 console의 새 RP ID를 선택했다. 기존 app 복구 경로는 전환 검증 중 유지한다. 선택 질문과 응답의 대리 기록은 ADR에 남겼다. 현재 코드의 `APP_ORIGIN`은 패스키 RP ID, 초대·복구 메일, OIDC callback, SAML ACS에 연결돼 있어 웹 링크만 바꾸어 전환하지 않는다.
 
 ## 호스트 소유권
+
+다음 표는 전환 후의 계약이다.
 
 | 호스트 | 소유 표면 | 금지·불변 조건 |
 |---|---|---|

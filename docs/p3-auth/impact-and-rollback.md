@@ -42,7 +42,7 @@
 | 감사 내보내기 | 공통 확인. 최대 1,000건을 감사 기록과 같은 트랜잭션에서 읽는다. | 외부 호출 없음. 응답을 보낸 뒤에는 회수할 수 없다. |
 | 릴리스 격리·복원 | 릴리스 행을 잠근다. | 외부 호출 없음 |
 | 결제 취소 | 결제 시도 행을 잠그고 대기 작업을 저장한다. | 결제사를 조회한 뒤 취소를 보내기 직전에 증명 기한, 세션, 같은 수행자, 최고운영자 역할을 다시 확인한다. 실패하면 보내지 않고 거부로 끝낸다. |
-| 미적용 취소 종결 | 접수 뒤 30분과 같은 결제사 자격을 확인한다. | 결제사를 조회만 한다. 조회 전에 권한을 다시 확인하지 않는다. |
+| 미적용 취소 종결 | 접수 뒤 30분과 같은 결제사 자격을 확인한다. | 요청 감사 커밋 후 결제사를 조회만 한다. 미적용으로 종결할 때는 조직별 결제 잠금을 얻은 뒤 같은 트랜잭션에서 계정·세션을 잠그고 수행자·최고운영자 권한과 증명 기한을 확인한다. 기록과 감사를 쓴 뒤에도 기한을 넘기면 롤백한다. |
 | 신뢰 발행 활성화 | 등록 행을 잠그고 개정판을 확인한다. | 외부 호출 없음 |
 | 공급망 예외 승인 | 후보 행을 잠그고 보고서, 정책, 만료를 확인한다. | 외부 호출 없음 |
 | 공급망 예외 회수 | 조건이 맞는 행만 갱신한다. | 외부 호출 없음 |
@@ -64,15 +64,30 @@
 | 자기 계정 조회·로그아웃 | 진입 때 확인한다. 로그아웃은 세션 폐기와 감사를 함께 커밋한다. | 없음 |
 | 서버 로컬 최초 등록·복구 | HTTP 세션이 없다. OS 사용자와 DB 역할을 기록하고, 복구 대상이 활성 최고운영자인지 트랜잭션에서 확인한다. | 없음. 링크는 권한이 제한된 파일로 낸다. |
 
-경합 시험은 다음 이름으로 있다. `bf4736d`가 더한 앞의 두 시험은 CI 완료 결과가 미확인이다.
+`bf4736d`의 대상 잠금 시험 두 건을 포함한 아래 다섯 건은
+[231dbaf 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51750271263/job/159981457753)와
+[9101014 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51898738188/job/160457077320)에서 각각 통과했다.
 
 - `OperatorTargetLockDBTests`: `testRoleChangeRechecksAuthorityAfterBootstrapLock`, `testInvitationCancellationRechecksAuthorityAfterInvitationLock`
 - `OperatorRealmSeparationDBTests`: `testActionCompletionAfterGrantRevocationIsRejectedAtTheGuard`
 - `OperatorPersistenceDBTests`: `testRiskChangesCannotReviveOldSessionsWhenAuthorityIsRestored`, `testDeliveryConfirmationCannotReviveCancelledExpiredOrRevokedInvitations`
 
+### 미적용 취소의 종결과 대사
+
+결제사에서 취소가 확인된 경우에는 세션 회수 뒤에도 이미 발생한 거래를 대사한다. 취소를 다시 보내지 않는다.
+같은 참조가 없고 종결 권한을 잃은 경우에는 요청 감사와 대기 작업을 남긴다. 종결 감사는 쓰지 않는다.
+유효한 권한이 있는 최고운영자가 작업 ID로 상태를 확인한 뒤 새 패스키 증명으로 종결을 요청한다.
+
+- `OperatorPaymentRouteDBTests.testUnappliedClosureRechecksSessionAfterBillingLock`은 결제 잠금에서 대기하는 요청과 차단한 트랜잭션을 확인한 뒤 세션을 회수한다. 요청 감사 1건, 종결 감사 0건, 취소 제출 0건과 대기 상태를 확인한다.
+- `OperatorPersistenceDBTests`의 `verifySubmissionReauthorization`은 결제사 조회 중 세션을 회수한 경우와 새 증명으로 다시 확인한 경우를 나눈다. 두 요청이 서명 횟수 21과 22를 사용한다.
+- `OperatorLoginAssertionTests.testEachLoginDenialIsIndependentOfOtherChecks`는 저장값 22에 대해 출처 불일치와 사용자 검증 플래그 누락에는 23을, 재사용에는 22를 넣는다. 같은 서명에서 해당 조건만 맞춘 대조군은 통과해야 한다. 이 시험만으로 DB의 세션 거부와 감사 저장을 확인할 수 없다.
+
+위 두 CI에는 이 후속 변경이 없다. PostgreSQL 회귀와 실제 결제사 대사는 별도 확인 대상이다.
+HTTP 요청·응답 형식, DB 스키마, 마이그레이션, 결제사 API, 고객의 청구 금액과 해지 시점은 그대로다.
+
 ## #595 되돌림 단계
 
-"중단 담당"은 기존 문서가 이미 정한 역할만 적는다. 실제 담당자와 경보 수신처는 정하지 않았으며 소유자가 결정한다. [권한 검토 런북 초안](operator-access-review-runbook.md#승인에-필요한-결정)에 결정할 항목이 있다.
+"중단 담당"은 기존 문서가 이미 정한 역할만 적는다. [#648](https://github.com/object-so/swiftregistry-io/issues/648)에 따라 기존 연락 체계를 유지한다. 전환을 다시 검토할 때 중단 권한자·대리자와 경보 수신을 확인한다. [권한 검토 런북 초안](operator-access-review-runbook.md#승인에-필요한-결정)에 결정할 항목이 있다.
 
 | 동작 | 실행 전 | 민감 쓰기 후 | 구 자격 폐기 후 |
 |---|---|---|---|
