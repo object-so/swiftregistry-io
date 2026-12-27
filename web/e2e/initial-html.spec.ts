@@ -53,7 +53,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
     }
     for (const [path, title] of [
       ["forgot-password", t.recovery.forgotTitle], ["reset-password", t.recovery.resetTitle],
-      ["verify-email", t.recovery.verifyTitle], ["invite", t.team.invite],
+      ["verify-email", t.recovery.verifyTitle], ["invite", t.team.inviteAcceptTitle],
     ]) {
       const response = await document(path + "#token=fragment-only-fixture", title);
       expect(await response.text()).not.toContain("fragment-only-fixture");

@@ -28,6 +28,7 @@ describe("billing failure return", () => {
 
     const { container } = render(await FailPage(props));
 
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(copy.title);
     expect(screen.getByRole("alert")).toHaveTextContent(copy.failed);
     expect(screen.getByRole("link", { name: copy.title })).toHaveAttribute("href", "/ko/billing");
     for (const value of Object.values(providerQuery)) expect(container).not.toHaveTextContent(value);

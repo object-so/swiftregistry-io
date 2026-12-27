@@ -1,4 +1,5 @@
 import { test, expect } from "./public-registry";
+import { expectScreen, expectVariant, messages, screenCases, useScreen } from "./screen";
 
 // #70 회귀 스모크 — 테마 토글·로케일 전환·기본 a11y 어포던스. mock 기반 결정적 실행.
 test.describe("테마·로케일·a11y 스모크", () => {
@@ -67,3 +68,24 @@ test.describe("테마·로케일·a11y 스모크", () => {
     await expect(page.getByLabel("언어 선택")).toBeVisible();
   });
 });
+
+// Revisit the exact unmatched URL that was missing from the final design comparison.
+for (const { locale, theme, width, height } of screenCases) {
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    test(`localized missing document ${locale} ${theme} ${width}x${height} ${reducedMotion}`, async ({ page }, info) => {
+      await useScreen(page, { theme, width, height });
+      await page.emulateMedia({ reducedMotion });
+      const result = await page.goto(`/${locale}/this-page-does-not-exist-607`);
+      expect(result?.status()).toBe(404);
+      expect(result?.headers()["cache-control"]).toContain("no-store");
+      const text = messages(locale).error;
+      await expectVariant(page, locale, theme);
+      const main = page.getByRole("main");
+      await expectScreen(page, main.getByRole("heading", { name: text.title, level: 1, exact: true }));
+      await expect(main.getByText(text.body, { exact: true })).toBeVisible();
+      await expect(main.getByRole("link", { name: text.home, exact: true })).toHaveAttribute("href", `/${locale}`);
+      await expect(main.getByRole("link", { name: text.status, exact: true })).toHaveAttribute("href", `/${locale}/status`);
+      await page.screenshot({ path: info.outputPath(`error__${locale}__${theme}__${width}__${reducedMotion === "reduce" ? "reduce" : "normal"}.png`), fullPage: true });
+    });
+  }
+}

@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { checkReleaseDocument, type ReleaseDocumentResult } from "@/lib/api/release-document";
 import { PublicReleaseDetail } from "@/components/PublicReleaseDetail";
+import { getDictionary } from "@/lib/i18n";
 import ReleasePage, { dynamic, runtime, generateMetadata } from "./page";
 
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "X-Forwarded-For": "203.0.113.1" })) }));
@@ -21,6 +22,7 @@ it("is a dynamic Node document and never probes from metadata generation", async
   expect(dynamic).toBe("force-dynamic"); expect(runtime).toBe("nodejs");
   const metadata = await generateMetadata({ params: params() });
   expect(metadata.title).toBe("ACME.Widgets 1.2.0+ios — Swift Registry");
+  expect(metadata.description).toBe(getDictionary("en").package.releases);
   expect(metadata.alternates?.canonical).toBe("https://swiftregistry.io/en/packages/ACME/Widgets/1.2.0%2Bios");
   expect(metadata.alternates?.languages).toMatchObject({ ja: "https://swiftregistry.io/ja/packages/ACME/Widgets/1.2.0%2Bios" });
   expect(checkReleaseDocument).not.toHaveBeenCalled();

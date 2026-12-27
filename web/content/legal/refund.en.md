@@ -42,4 +42,6 @@ After actual-transfer metering takes effect, public and private downloads are me
 
 ## Requests
 
+If the outcome of a cancellation is unclear, we check the existing request with the payment provider before taking any further action. We do not resubmit the same cancellation.
+
 Email contact@object.so with your account email, payment date and reason. We reply within three business days of receipt and request payment cancellation within three business days after confirming eligibility. When the refund appears depends on the payment method and card issuer's processing schedule. This policy does not limit statutory refund rights.

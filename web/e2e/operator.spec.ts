@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { components } from "../lib/api/management";
 import type { Dictionary } from "../lib/i18n";
-import { expectNoHorizontalOverflow, expectScreen } from "./screen";
+import { expectNoHorizontalOverflow, expectScreen, screenCases } from "./screen";
 
 function operatorCopy(locale: "en" | "ja" | "ko"): Dictionary["operatorAuth"] {
   const dictionary: Dictionary = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
@@ -112,6 +112,10 @@ async function mockOperator(page: Page, {
         submittedActions.push(action.kind);
         const status = actionStatuses.shift();
         if (status === undefined) throw new Error(`Unexpected operator action: ${action.kind}`);
+        if (action.kind === "exportAudit" && status === 200) {
+          expect(await request.headerValue("x-operator-account-id")).toBe(account.id);
+          return route.fulfill({ json: { auditExport: [], operationID } });
+        }
         return route.fulfill({ status, json: status === 200 ? { releaseID, quarantined: true } : { status } });
       }
       case "POST logout":
@@ -423,5 +427,31 @@ for (const locale of ["ko", "en", "ja"] as const) for (const theme of ["dark", "
     });
     // Each click submits once; a rejected or unknown result is never resent.
     expect(submittedActions).toEqual(["closePaymentCancellation", "closePaymentCancellation", "quarantineRelease", "grantRole"]);
+  });
+}
+
+for (const { locale, theme, width, height } of screenCases) {
+  test(`audit export receipt ${locale} ${theme} ${width}x${height}`, async ({ page }, info) => {
+    const t = operatorCopy(locale);
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(value => localStorage.setItem("theme", value), theme);
+    const { submittedActions } = await mockOperator(page, { signedIn: true, role: "superadmin", actionStatuses: [200] });
+    await withAuthenticator(page, async () => {
+      await page.goto(`${origin}/${locale}/operator#operator-audit`);
+      await seedPasskey(page);
+      const audit = page.locator("#operator-audit");
+      await audit.getByLabel(t.audit.exportReason).fill("Fixture audit review");
+      const download = page.waitForEvent("download");
+      await audit.getByRole("button", { name: t.audit.download, exact: true }).click();
+      const file = await download;
+      expect(file.suggestedFilename()).toBe(`operator-audit-${operationID}.json`);
+      expect(await file.failure()).toBeNull();
+      await expect(audit.getByRole("status")).toContainText(operationID);
+      await expect(audit.getByRole("status")).not.toContainText("Fixture audit review");
+      await expect(audit.getByLabel(t.audit.exportReason)).toHaveValue("");
+      await expectScreen(page, audit.getByRole("heading", { name: t.audit.title, exact: true }));
+      await page.screenshot({ path: info.outputPath("audit-export-receipt.png"), fullPage: true });
+      expect(submittedActions).toEqual(["exportAudit"]);
+    });
   });
 }

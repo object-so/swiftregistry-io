@@ -44,7 +44,7 @@
       "unknown": "The result is unknown. The action is not resent automatically. Find the release again before trying another action. An operator with the Security role or a superadmin should do this check.",
       "saved": "Release status updated. An operator with the Security role or a superadmin can check the current status by finding the same scope, package and version again."
     },
-    "audit": {"searchAction": "Action name", "searchSubject": "Target UUID", "search": "Search audit events", "searchEmpty": "No audit events match your search.", "title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "The audit log request was not authorized. Sign in again and retry. If it is still denied, a superadmin should check the assigned roles.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"notFound": "Request rejected. The target was not found. A superadmin should reopen the audit log and check.", "conflict": "Request rejected due to the current state. A superadmin should reopen the audit log to check the latest status.", "pending": "Verifying and exporting.", "failed": "The export could not be started. A superadmin should check the passkey and request it again.", "unconfirmed": "The export result could not be confirmed. A superadmin or auditor should reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
+    "audit": {"searchAction": "Action name", "searchSubject": "Target UUID", "search": "Search audit events", "searchEmpty": "No audit events match your search.", "title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "The audit log request was not authorized. Sign in again and retry. If it is still denied, a superadmin should check the assigned roles.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"prepared": "Audit export prepared. A superadmin or auditor can search the audit log by subject ID using this operation ID.", "notFound": "Request rejected. The target was not found. A superadmin should reopen the audit log and check.", "conflict": "Request rejected due to the current state. A superadmin should reopen the audit log to check the latest status.", "pending": "Verifying and exporting.", "failed": "The export could not be started. A superadmin should check the passkey and request it again.", "unconfirmed": "The export result could not be confirmed. A superadmin or auditor should reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
     "overview": "Overview",
     "policy": "Operator policy",
     "roleManagement": {
@@ -71,7 +71,7 @@
       "submit": "Verify passkey and invite",
       "pending": "Checking invitation action…",
       "failed": "Unable to confirm the result. The request will not be retried automatically. A superadmin should check the invitation email and audit record.",
-      "canceled": "Passkey verification was cancelled. No invitation action was submitted.",
+      "canceled": "Passkey verification was cancelled. No invitation action was submitted. A superadmin can request it again if needed.",
       "receipts": "Only invitations issued on this page are shown. Refreshing clears this list; acceptance and expiry are not updated here in real time.",
       "sent": "Sent to the email provider. This does not confirm inbox delivery or account registration. A superadmin should confirm receipt with the invitee.",
       "revoke": "Verify passkey and cancel invitation",
@@ -2053,6 +2053,7 @@
   },
   "team": {
     "invite": "Invite member",
+    "inviteAcceptTitle": "Organization invitation",
     "pending": "Pending invitations",
     "cancel": "Cancel invitation",
     "noInvitations": "No pending invitations.",

@@ -36,6 +36,7 @@ describe("MirrorsPage", () => {
     await renderPage(locale);
 
     expect(screen.getByRole("heading", { level: 1, name: m.title })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: m.profilesHeading })).toBeInTheDocument();
     expect(screen.getByText(mockMirrors[0].name)).toBeInTheDocument();
     expect(authenticatedGet).toHaveBeenCalledWith(`/api/orgs/${organizationID}/mirrors`);
     expect(screen.queryByText(m.report.fail)).not.toBeInTheDocument();
@@ -43,6 +44,7 @@ describe("MirrorsPage", () => {
     fireEvent.change(screen.getByLabelText(m.live.dependencies), { target: { value: "https://github.com/example/kit\ninvalid" } });
     fireEvent.click(screen.getByRole("button", { name: m.live.run }));
     expect(await screen.findByText(m.report.fail)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: m.report.heading })).toBeInTheDocument();
     expect(screen.getByText(m.report.status.registry_miss)).toBeInTheDocument();
     expect(screen.getByText(m.report.invalidHeading)).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/api/orgs/{id}/mirror-report", expect.objectContaining({

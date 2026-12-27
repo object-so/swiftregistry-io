@@ -7,5 +7,5 @@ export default async function FailPage({ params }: { params: Promise<{ locale: s
   const { locale } = await params;
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const t = getDictionary(locale).billing;
-  return <><p role="alert">{t.failed}</p><Link className="mt-5 block text-accent-ink underline" href={`/${locale}/billing`}>{t.title}</Link></>;
+  return <><h1 className="text-2xl font-extrabold text-ink">{t.title}</h1><p role="alert" className="mt-5">{t.failed}</p><Link className="mt-5 block text-accent-ink underline" href={`/${locale}/billing`}>{t.title}</Link></>;
 }

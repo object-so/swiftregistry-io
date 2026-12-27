@@ -64,6 +64,7 @@ test("unauthenticated invitation returns through login with its fragment", async
   await page.getByLabel("Email", { exact: true }).fill("dev@example.com");
   await page.getByLabel("Password", { exact: true }).fill("password-fixture");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Organization invitation", exact: true })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Invitation accepted. Open your dashboard to view the organization.");
   await expect(page).toHaveURL(/\/en\/invite$/);
 });

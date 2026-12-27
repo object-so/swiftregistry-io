@@ -171,6 +171,11 @@ for (const { locale, theme, width, height } of screenCases) {
     const dict = messages(locale), t = dict.recovery;
     const main = page.getByRole("main");
     const heading = (name: string) => page.getByRole("heading", { name, exact: true });
+    const expectInvitation = async () => {
+      await expectScreen(page, main.getByRole("heading", { level: 1, name: dict.team.inviteAcceptTitle, exact: true }));
+      await expect(main.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(heading(dict.team.invite)).toHaveCount(0);
+    };
     await useScreen(page, { theme, width, height });
     await capabilities(page);
     await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-unverified-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
@@ -178,7 +183,7 @@ for (const { locale, theme, width, height } of screenCases) {
     await page.goto(`/${locale}/invite#token=fixture-invitation`);
     await expectVariant(page, locale, theme);
     await expect(main.getByRole("alert").getByRole("link", { name: verificationLink[locale], exact: true })).toHaveAttribute("href", `/${locale}/verify-email`);
-    await expectScreen(page, heading(dict.team.invite));
+    await expectInvitation();
     const { token } = await (await page.request.get("/api/auth/csrf")).json();
     const verified = await page.request.post("/api/auth/email-verification/confirm", {
       headers: { "X-CSRF-Token": token }, data: { token: "fixture-verification" },
@@ -186,11 +191,11 @@ for (const { locale, theme, width, height } of screenCases) {
     expect(verified.status()).toBe(204);
     await page.reload();
     await expect(main.getByRole("status")).toHaveText(dict.team.accepted);
-    await expectScreen(page, heading(dict.team.invite));
+    await expectInvitation();
     // Accepting removes the one-time token, so a reload has no invitation left to use.
     await page.reload();
     await expect(main.getByRole("alert")).toHaveText(dict.team.error);
-    await expectScreen(page, heading(dict.team.invite));
+    await expectInvitation();
 
     await page.goto(`/${locale}/reset-password`);
     await expect(main.getByRole("alert")).toHaveText(t.invalidLink);

@@ -103,6 +103,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(main.getByRole("alert")).toHaveText(t.failed);
       await expect(main.getByRole("link", { name: t.title, exact: true })).toHaveAttribute("href", `/${locale}/billing`);
       await expectScreen(page, main.getByRole("alert"));
+      await expectScreen(page, title);
       expect(confirmations).toBe(2);
     });
   }

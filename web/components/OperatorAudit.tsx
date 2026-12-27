@@ -19,7 +19,7 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
   const [revision, setRevision] = useState(0);
   const [reasonInput, setReason] = useState<string>();
   const reason = reasonInput ?? "";
-  const [exportStatus, setExportStatus] = useState<"notFound" | "conflict" | "pending" | "failed" | "unconfirmed" | null>(null);
+  const [exportStatus, setExportStatus] = useState<"notFound" | "conflict" | "pending" | "failed" | "unconfirmed" | { operationID: string } | null>(null);
   const exportRequest = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -48,7 +48,10 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
       const result = await operatorRequest<{ auditExport: AuditItem[]; operationID: string }>(
         locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
       controller.signal.throwIfAborted();
-      if (!Array.isArray(result.auditExport) || !/^[0-9a-f-]{36}$/i.test(result.operationID)) throw new Error("Invalid audit export");
+      if (!Array.isArray(result.auditExport) || typeof result.operationID !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.operationID)) {
+        throw new Error("Invalid audit export");
+      }
       const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
       try {
         const link = document.createElement("a");
@@ -57,7 +60,7 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
         link.click();
       } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
       setReason(undefined);
-      setExportStatus(null);
+      setExportStatus({ operationID: result.operationID });
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof ApiError && [401, 403].includes(error.status)) {
@@ -113,12 +116,19 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
       <p className="text-sm text-ink-2">{labels.exportScope}</p>
       <label className="flex flex-col gap-2">{labels.exportReason}
         <input className="rounded-lg border border-line bg-surface px-3 py-2" value={reason} maxLength={500}
-          onChange={event => setReason(event.target.value)} disabled={exportLocked} required />
+          onChange={event => {
+            setReason(event.target.value);
+            if (!exportLocked) setExportStatus(null);
+          }} disabled={exportLocked} required />
       </label>
       {reasonInput !== undefined && !validOperatorReason(reason) && <p role="alert">{getDictionary(locale).operatorAuth.reasonInvalid}</p>}
       <Button type="submit" variant="secondary" className="self-start"
         disabled={!validOperatorReason(reason) || exportLocked}>{labels.download}</Button>
-      {exportStatus && <p role={exportStatus === "pending" ? "status" : "alert"}>{labels.exportStatus[exportStatus]}</p>}
+      {exportStatus && (typeof exportStatus === "string"
+        ? <p role={exportStatus === "pending" ? "status" : "alert"}>{labels.exportStatus[exportStatus]}</p>
+        : <p role="status" className="text-sm text-ink-2">
+            {labels.exportStatus.prepared} <code className="break-all" translate="no">{exportStatus.operationID}</code>
+          </p>)}
     </form>}
     {error ? <div role="alert">
       <p>{labels[error]}</p>

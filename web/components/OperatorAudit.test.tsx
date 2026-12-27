@@ -99,10 +99,40 @@ it("downloads a JSON result only after user-verified export succeeds", async () 
     fireEvent.click(screen.getByRole("button", { name: labels.download }));
     await waitFor(() => expect(screen.getByLabelText(labels.exportReason)).toHaveValue(""));
     expect(filename).toBe(`operator-audit-${operationID}.json`);
+    const receipt = screen.getByRole("status");
+    expect(receipt).toHaveTextContent(operationID);
+    expect(receipt).toHaveTextContent("감사 담당자");
+    expect(receipt).not.toHaveTextContent("Incident review");
+    fireEvent.change(screen.getByLabelText(labels.exportReason), { target: { value: "New review" } });
+    expect(screen.queryByText(operationID)).not.toBeInTheDocument();
     expect(createURL).toHaveBeenCalledTimes(1);
     expect(operatorRequest).toHaveBeenCalledWith("ko", "/api/operator/auth/action", "POST",
       expect.objectContaining({ action: { kind: "exportAudit", reason: "Incident review" } }),
       expect.objectContaining({ expectedOperatorID: "superadmin-fixture" }));
+  } finally {
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("never reports a completed export for a malformed operation ID", async () => {
+  vi.mocked(operatorRequest)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce({ userVerification: "required" })
+    .mockResolvedValueOnce({ auditExport: [], operationID: "-".repeat(36) });
+  vi.mocked(requestPasskeyAssertion).mockResolvedValueOnce({} as Awaited<ReturnType<typeof requestPasskeyAssertion>>);
+  const createURL = vi.fn(() => "blob:invalid");
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: createURL, revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    render(<OperatorAudit locale="ko" operatorID="superadmin-fixture" labels={labels} canExport />);
+    await screen.findByText(labels.empty);
+    fireEvent.change(screen.getByLabelText(labels.exportReason), { target: { value: "Incident review" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.download }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.exportStatus.unconfirmed);
+    expect(createURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: labels.download })).toBeDisabled();
   } finally {
     click.mockRestore();
     vi.unstubAllGlobals();
